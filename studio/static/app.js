@@ -3,7 +3,6 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const state = { jobs: {}, sel: null, tab: "live", model: null, autoTab: true, files: [], mode: "picture", pick: {}, refs: [] };
 
-const STAGE_ICONS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
 const ACTIVE = new Set(["imagining", "waiting", "submitting", "queued", "running", "paused"]);
 const NO_PICTURE = "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#10131a"/><path d="M32 14 47 23v18L32 50 17 41V23Z" fill="none" stroke="#7c8cff" stroke-width="2" opacity=".7"/></svg>');
 // The job's picture: the one it was given or chose, else its first candidate so far.
@@ -324,10 +323,10 @@ function renderStages(job) {
   const order = Object.keys(job.stages);
   $("#stages").innerHTML = order.map((k, i) => {
     const s = job.stages[k];
-    const icon = s.state === "done" || s.state === "cached" ? "✓" : s.state === "failed" ? "!" : STAGE_ICONS[i];
+    const icon = s.state === "done" || s.state === "cached" ? "✓" : s.state === "failed" ? "!" : String(i + 1);
     const time = s.state === "running" && s.started ? fmtDur(Date.now() / 1000 - s.started)
       : s.seconds ? fmtDur(s.seconds) : s.state === "cached" ? "reused" : "";
-    const step = s.state === "running" && s.step ? ` · step ${s.step}` : "";
+    const step = s.state === "running" && s.step ? ` · ${String(s.step).match(/^\d+(\/\d+)?$/) ? `step ${s.step}` : s.step}` : "";
     return `<li class="stage ${s.state}">
       <span class="ico">${icon}</span>
       <div><div class="nm">${s.title}</div><div class="ds">${shapeName(job, s.description)}${step}</div></div>

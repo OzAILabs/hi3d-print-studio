@@ -20,3 +20,4 @@ parts/
 
 # Describe it: llama.cpp, its models and download caches (setup/install_imagine.sh)
 llm/
+studio/step_counts.json

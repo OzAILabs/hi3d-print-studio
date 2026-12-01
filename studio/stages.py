@@ -4,7 +4,7 @@ Node ids refer to studio/workflow_api.json (built by build_template.py).
 """
 
 STAGES = [
-    # key, title, description, node ids, typical seconds
+    # key, title, description, node ids, typical seconds -- in the order the engine runs them
     # typical seconds measured on the dragon (RTX PRO 5000 laptop, 2026-11-23)
     ("cutout", "Cut-out", "Removing the background", {122, 192, 193, 248, 302, 303, 312}, 15),
     ("shape", "Shape", "TRELLIS.2 builds the 3D shape", {3, 4, 15, 18, 23, 40, 55, 56, 87, 91, 92, 94, 108, 117, 119, 125, 126,
@@ -13,11 +13,11 @@ STAGES = [
     ("prep", "Clean-up", "Remeshing for Hi3D", {389, 390, 391, 392, 393, 394, 395, 396, 397}, 150),
     ("hi3d512", "Hi3D 512", "First detail pass", {398, 399, 400}, 35),
     ("hi3d1024", "Hi3D 1024", "Fine detail pass", {401, 402, 403, 407}, 155),
+    ("seal", "Seal", "WTiVo makes one closed solid", {900}, 95),
     ("paintmesh", "Paint mesh", "Simplifying the detail mesh for painting", {903}, 30),
     ("paint", "Painting", "UltraTex paints colour from your picture",
      {353, 354, 355, 356, 357, 358, 359, 361, 362, 364, 365, 366, 367, 368, 369, 370, 371, 372, 373, 374, 375, 376, 377,
       378, 383, 384, 385, 386, 387, 388, 904, 905, 906}, 735),
-    ("seal", "Seal", "WTiVo makes one closed solid", {900}, 95),
     ("print", "Print file", "Filling hollows, filament colours, Bambu slice check", {901}, 150),
 ]
 
@@ -31,7 +31,7 @@ WORK = {
     "hi3d512": {398, 399, 400},
     "hi3d1024": {401, 402, 403, 407},
     "paintmesh": {903},
-    "paint": {375, 358, 364, 377, 384, 385, 386},
+    "paint": {375, 358, 364, 377, 384, 385},      # (386 only saves a preview copy: nothing waits for it)
     "seal": {900},
     "print": {901},
 }

@@ -277,7 +277,8 @@ button.primary, .primary {
 .stage .sb div { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent2)); transition: width .6s; }
 .stage.pending .nm { color: var(--muted); }
 .stage.running { background: rgba(124, 140, 255, 0.07); }
-.stage.running .ico { border-color: var(--accent); color: var(--accent); animation: ring 1.4s infinite; }
+.stage.running .ico { border-color: var(--accent); color: var(--accent); animation: ring 1.4s infinite, breathe 2.4s ease-in-out infinite; }
+.stage.running .nm { animation: breathe 2.4s ease-in-out infinite; }
 .stage.running .sb { display: block; }
 .stage.done .ico, .stage.cached .ico { background: rgba(62, 207, 142, 0.15); border-color: rgba(62, 207, 142, 0.6); color: var(--good); }
 .stage.failed .ico { background: rgba(255, 107, 122, 0.15); border-color: rgba(255, 107, 122, 0.6); color: var(--bad); }
@@ -332,6 +333,7 @@ model-viewer { width: 100%; --poster-color: transparent; }
 .toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--card2); border: 1px solid var(--line2); padding: 10px 16px; border-radius: 10px; z-index: 60; box-shadow: var(--shadow); }
 
 @keyframes pulse { 50% { opacity: .35; } }
+@keyframes breathe { 50% { opacity: .45; } }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes ring { 0% { box-shadow: 0 0 0 0 rgba(124, 140, 255, 0.45); } 100% { box-shadow: 0 0 0 9px rgba(124, 140, 255, 0); } }
 @keyframes shine { from { transform: translateX(-100%); } to { transform: translateX(100%); } }

@@ -408,7 +408,7 @@ async def on_comfy(app, ev):
         key = NODE_STAGE.get(nid)
         if key and data.get("max") and nid in WORK[key]:
             job["_node_frac"] = (nid, data["value"] / data["max"])
-            stage_state(job, key)["step"] = f"{data['value']}/{data['max']}"
+            count_steps(job, key, nid, int(data["value"]), int(data["max"]))
     elif kind == "executed":
         nid = str(data.get("node"))
         job["_done_nodes"].add(nid)
@@ -436,6 +436,47 @@ async def on_comfy(app, ev):
     await broadcast(job)
 
 
+STEP_COUNTS = HERE / "step_counts.json"     # learned: how many steps each stage's nodes take
+
+
+def _learned():
+    try:
+        return json.loads(STEP_COUNTS.read_text())
+    except Exception:
+        return {}
+
+
+def count_steps(job, key, nid, value, maximum):
+    """A running total of the stage's steps (12/50), not each node's own restarting counter."""
+    nodes = job.setdefault("_steps", {}).setdefault(key, {})
+    base, last = nodes.get(nid, (0, 0))
+    if value < last:                      # the node's counter restarted: one more pass done
+        base += last
+    nodes[nid] = (base, value)
+    done = sum(b + v for b, v in nodes.values())
+    learned = _learned().get(f"{key}|{job['params'].get('colour_quality')}", {})
+    total = sum(max(learned.get(n, 0), nodes[n][0] + nodes[n][1] if n in nodes else 0) for n in set(learned) | set(nodes))
+    st = stage_state(job, key)
+    if learned and total >= done:
+        st["step"] = f"{done}/{total}"
+        st["fraction"] = max(st.get("fraction", 0.0), min(0.99, done / total))
+    else:
+        st["step"] = f"{done}"
+
+
+def learn_steps(job, key):
+    """A stage finished: remember how many steps its nodes took, for the next run's total."""
+    nodes = (job.get("_steps") or {}).get(key)
+    if not nodes:
+        return
+    data = _learned()
+    data[f"{key}|{job['params'].get('colour_quality')}"] = {n: b + v for n, (b, v) in nodes.items()}
+    try:
+        STEP_COUNTS.write_text(json.dumps(data, indent=1))
+    except OSError:
+        pass
+
+
 def recompute_stages(job, now):
     """Stage states from which of each stage's work nodes have run (see stages.WORK)."""
     done, current = job["_done_nodes"], job.get("_current_node")
@@ -451,6 +492,7 @@ def recompute_stages(job, now):
                 else:
                     st.update(state="done", fraction=1.0, seconds=round(now - st.get("started", now), 1))
                     st.pop("step", None)
+                    learn_steps(job, key)
             continue
         if finished or current in work:
             if st["state"] == "pending":
@@ -460,6 +502,17 @@ def recompute_stages(job, now):
                 frac += node_frac[1] / len(work)
             st["fraction"] = max(st.get("fraction", 0.0), min(0.99, frac))
             job["current_stage"] = key
+    keys = [key for key, *_ in STAGES]
+    started = [i for i, key in enumerate(keys) if stage_state(job, key)["state"] in ("running", "done", "cached")]
+    if started:
+        last = max(i for i in started if stage_state(job, keys[i])["state"] != "pending")
+        for key in keys[:last]:
+            st = stage_state(job, key)
+            if st["state"] == "running":
+                st.update(state="done", fraction=1.0, seconds=round(now - st.get("started", now), 1))
+                st.pop("step", None)
+        if stage_state(job, keys[last])["state"] == "running":
+            job["current_stage"] = keys[last]
 
 
 async def on_output(app, job, nid, output):
