@@ -495,7 +495,7 @@ async function postJson(url, body) {
 // ---------------------------------------------------------------- made from a description
 function bestOf(job) {
   const c = job.imagine.candidates;
-  return c.length ? c.reduce((b, x, i) => (x.score > c[b].score ? i : b), 0) : 0;
+  return c.length ? c.reduce((b, x, i) => ((x.score ?? -99) > (c[b].score ?? -99) ? i : b), 0) : 0;
 }
 function pickOf(job) {
   const p = state.pick[job.id];
@@ -515,16 +515,17 @@ function renderIdea(job) {
   $("#ideaRefs").innerHTML = (p.refs || []).map((r) => `<img src="${fileUrl(job, r)}" alt="" title="Reference photo">`).join("");
   $("#ideaRefs").hidden = !(p.refs || []).length;
   const sel = choosing ? pickOf(job) : im.chosen;
-  const key = JSON.stringify([job.id, im.candidates.length, sel, im.chosen, choosing]);
+  const key = JSON.stringify([job.id, im.candidates.map((c) => c.score), sel, im.chosen, choosing]);
   if (state._ideaKey !== key) {
     state._ideaKey = key;
     $("#pickGrid").innerHTML = im.candidates.map((c, i) => {
       const ch = c.check || {};
-      const why = c.pixels && c.pixels.cropped ? "cut off at the edge" : ch.problem || "";
+      const scored = c.score != null;
+      const why = !scored ? "" : c.pixels && c.pixels.cropped ? "cut off at the edge" : ch.problem || "";
       return `<button type="button" class="pick ${i === sel ? (choosing ? "sel" : "chosen") : ""}" data-i="${i}" title="${escapeHtml(why)}">
         <img src="${fileUrl(job, c.file)}" alt="" loading="lazy">
         ${why && c.score < 20 ? `<span class="why">${escapeHtml(why)}</span>` : ""}
-        <span class="sc ${c.score < 12 ? "bad" : ""}">${i === im.chosen ? "used · " : ""}score ${Math.round(c.score)}</span></button>`;
+        <span class="sc ${scored && c.score < 12 ? "bad" : ""}">${i === im.chosen ? "used · " : ""}${scored ? `score ${Math.round(c.score)}` : "checking…"}</span></button>`;
     }).join("") || `<div class="muted">${escapeHtml((job.stages.picture || {}).step || "Waiting for the GPU")}…</div>`;
     $$("#pickGrid .pick").forEach((b) => b.addEventListener("click", () => {
       const i = +b.dataset.i;

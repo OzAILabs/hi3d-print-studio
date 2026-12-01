@@ -933,7 +933,7 @@ def gpu_busy(job):
 
 def best_candidate(job):
     cands = job["imagine"]["candidates"]
-    return max(range(len(cands)), key=lambda i: cands[i]["score"]) if cands else 0
+    return max(range(len(cands)), key=lambda i: cands[i].get("score") or -99) if cands else 0
 
 
 async def set_picture_stage(job, state=None, fraction=None, note=None):
@@ -1005,31 +1005,40 @@ async def run_imagine(app, job):
                 im["state"] = "drawing"
                 im["rounds"] += 1
                 rnd = im["rounds"]
-                await set_picture_stage(job, fraction=0.15 + 0.3 * r, note=f"drawing {PICTURES} pictures")
                 seed = s["seed"] + 7919 * rnd
                 refs = s.get("refs") or []
                 if refs and not im.get("ref_names"):
                     im["ref_names"] = [await upload_input(session, jdir / ref, f"{job['id']}_ref{i}") for i, ref in enumerate(refs)]
-                if refs:
-                    prompt = imagine.ref_sentence(len(refs), s.get("picture_model")) + im["prompt"]
-                    graph = imagine.edit_graph(prompt, im["ref_names"], seed, f"studio/{job['id']}/picture_{rnd}",
-                                               s.get("picture_model"), count=PICTURES, size_from_ref=False,
-                                               cutout=s.get("ref_cutout", True))
-                else:
-                    graph = imagine.picture_graph(im["prompt"], seed, PICTURES, f"studio/{job['id']}/picture_{rnd}",
-                                                  s.get("picture_model"))
-                outputs = await imagine.run_graph(session, graph, CLIENT_ID,
-                                                  on_prompt_id=lambda pid: job.__setitem__("_imagine_pid", pid))
-                job.pop("_imagine_pid", None)
-                if cancelled():
-                    return
+                prompt = (imagine.ref_sentence(len(refs), s.get("picture_model")) + im["prompt"]) if refs else im["prompt"]
                 (jdir / "candidates").mkdir(exist_ok=True)
                 new = []
-                for k, img in enumerate(imagine.images(outputs, "9")):
-                    src = COMFY_OUT / img.get("subfolder", "") / img["filename"]
+                # One picture at a time (not one batch of 4): each shows up as soon as it is drawn, and a
+                # batch with reference photos overflowed the graphics memory (25 s per step instead of ~1).
+                for k in range(PICTURES):
+                    await set_picture_stage(job, fraction=0.15 + 0.3 * r + 0.15 * k / PICTURES,
+                                            note=f"drawing picture {k + 1} of {PICTURES}")
+                    prefix = f"studio/{job['id']}/picture_{rnd}_{k}"
+                    if refs:
+                        graph = imagine.edit_graph(prompt, im["ref_names"], seed + k, prefix, s.get("picture_model"),
+                                                   count=1, size_from_ref=False, cutout=s.get("ref_cutout", True),
+                                                   ref_megapixels=0.35)
+                    else:
+                        graph = imagine.picture_graph(prompt, seed + k, 1, prefix, s.get("picture_model"))
+                    outputs = await imagine.run_graph(session, graph, CLIENT_ID,
+                                                      on_prompt_id=lambda pid: job.__setitem__("_imagine_pid", pid))
+                    job.pop("_imagine_pid", None)
+                    if cancelled():
+                        return
+                    img = imagine.images(outputs, "9")[0]
                     rel = f"candidates/r{rnd}_{k}.png"
-                    shutil.copyfile(src, jdir / rel)
-                    new.append({"file": rel, "round": rnd, "seed": seed, "index": k})
+                    shutil.copyfile(COMFY_OUT / img.get("subfolder", "") / img["filename"], jdir / rel)
+                    c = {"file": rel, "round": rnd, "seed": seed + k, "index": k, "score": None}
+                    new.append(c)
+                    im["candidates"].append(c)                              # on screen now; scored below
+                    job["shots"].append({"label": f"Picture {len(im['candidates'])}", "file": rel,
+                                         "stage": "picture", "t": time.time()})
+                    save_job(job)
+                    await broadcast(job)
                 await free_engine_models(app)                              # and now the LLM needs it
                 im["state"] = "checking"
                 await set_picture_stage(job, fraction=0.3 + 0.3 * r, note="checking the pictures")
@@ -1046,12 +1055,12 @@ async def run_imagine(app, job):
                         c["check"] = None
                     c["pixels"] = await loop.run_in_executor(pool, imagine.pixel_check, path)
                     c["score"] = imagine.score(c["check"], c["pixels"], s.get("style", "figurine"), s.get("base", True))
-                    im["candidates"].append(c)
-                    job["shots"].append({"label": f"Picture {len(im['candidates'])} · score {c['score']:.0f}",
-                                         "file": c["file"], "stage": "picture", "t": time.time()})
+                    for shot in job["shots"]:
+                        if shot.get("file") == c["file"]:
+                            shot["label"] = f"{shot['label']} · score {c['score']:.0f}"
                     save_job(job)
                     await broadcast(job)
-                if max(c["score"] for c in im["candidates"]) >= GOOD_PICTURE:
+                if max(c["score"] for c in im["candidates"] if c.get("score") is not None) >= GOOD_PICTURE:
                     break
             await loop.run_in_executor(pool, imagine.llm.stop)
             if cancelled():

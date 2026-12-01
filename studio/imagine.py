@@ -259,13 +259,15 @@ SIDE_VIEW_PROMPT = ("Show this exact same figure turned 90 degrees so we see its
 
 
 def edit_graph(prompt, ref_image_names, seed, prefix, model=None, count=1, width=1024, height=1024,
-               size_from_ref=True, cutout=False):
+               size_from_ref=True, cutout=False, ref_megapixels=1.0):
     """Multi-reference edit: a new picture guided by reference pictures (<ref_image_0>, ...).
 
     size_from_ref: the new picture takes the first reference's size (a side view of a picture);
     otherwise ``count`` square pictures (figurines guided by reference photos).
     cutout: first cut each reference out of its background (BiRefNet) onto a plain light grey,
-    so the photo's scenery and lighting don't leak into the figurine."""
+    so the photo's scenery and lighting don't leak into the figurine.
+    ref_megapixels: each reference costs about as much as drawing a picture of that size; a face
+    is recognisable at a third of a megapixel."""
     model = model or image_model()
     g = picture_graph(prompt, seed, count, prefix, model, width, height)
     refs = {}
@@ -284,7 +286,7 @@ def edit_graph(prompt, ref_image_names, seed, prefix, model=None, count=1, width
     g["5"] = {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["4", 0]}}
     g["10"] = {"class_type": "ReferenceMultiLatent", "inputs": {"positive": ["4", 0], "negative": ["5", 0],
                                                                 "vae": ["3", 0], "resolution": "resize",
-                                                                "resolution.megapixels": 1.0, **refs}}
+                                                                "resolution.megapixels": ref_megapixels, **refs}}
     g["7"]["inputs"].update(positive=["10", 0], negative=["10", 1])
     if size_from_ref:
         g["7"]["inputs"]["latent_image"] = ["10", 2]
