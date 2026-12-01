@@ -937,9 +937,10 @@ async def run_imagine(app, job):
                 im["state"] = "writing"
                 await set_picture_stage(job, fraction=0.08, note="writing the prompt")
                 slots = await imagine.write_slots(session, im["idea"], int(s["colours"]), s["seed"] + 101 * job.get("tries", 1),
-                                                  has_refs=bool(s.get("refs")))
+                                                  has_refs=bool(s.get("refs")), style=s.get("style", "figurine"),
+                                                  base=s.get("base", True))
                 im["slots"] = slots
-                im["prompt"] = imagine.assemble(slots, int(s["colours"]))
+                im["prompt"] = imagine.assemble(slots, int(s["colours"]), s.get("style", "figurine"), s.get("base", True))
                 im.pop("edited", None)
                 if not s.get("name") and slots.get("name"):
                     job["name"] = slots["name"][:60]
@@ -985,12 +986,13 @@ async def run_imagine(app, job):
                     path = jdir / c["file"]
                     try:
                         c["check"] = await imagine.check_picture(session, path, im["idea"], seed + k,
-                                                                 [jdir / ref for ref in s.get("refs") or []])
+                                                                 [jdir / ref for ref in s.get("refs") or []],
+                                                                 s.get("style", "figurine"), s.get("base", True))
                     except Exception as e:
                         log(f"picture check failed: {e!r}")
                         c["check"] = None
                     c["pixels"] = await loop.run_in_executor(pool, imagine.pixel_check, path)
-                    c["score"] = imagine.score(c["check"], c["pixels"])
+                    c["score"] = imagine.score(c["check"], c["pixels"], s.get("style", "figurine"), s.get("base", True))
                     im["candidates"].append(c)
                     job["shots"].append({"label": f"Picture {len(im['candidates'])} · score {c['score']:.0f}",
                                          "file": c["file"], "stage": "picture", "t": time.time()})
@@ -1109,6 +1111,8 @@ async def api_create(request):
         clean["idea"] = idea
         clean["picture_model"] = imagine.image_model()
         clean["ref_cutout"] = params.get("ref_cutout", "1") == "1"
+        clean["style"] = "realistic" if params.get("style") == "realistic" else "figurine"
+        clean["base"] = params.get("base", "1") == "1"
     job, image_path = new_job(clean, image, "idea.png" if not image else filename)
     if not image and refs:                     # reference photos of the subject (up to 3)
         (job_dir(job["id"]) / "refs").mkdir(exist_ok=True)

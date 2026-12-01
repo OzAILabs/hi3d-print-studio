@@ -132,6 +132,8 @@ function initForm() {
           fd.append("gate_picture", $("#gatePicture").checked ? "1" : "0");
           state.refs.forEach((r) => fd.append("ref", r, r.name));
           fd.append("ref_cutout", $("#refCut").checked ? "1" : "0");
+          fd.append("style", $("#ideaStyle .on").dataset.v);
+          fd.append("base", $("#ideaBase").checked ? "1" : "0");
         } else {
           fd.append("image", f, f.name);
           fd.append("name", files.length > 1 ? f.name.replace(/\.[^.]+$/, "") : ($("#name").value || $("#name").placeholder));
@@ -497,6 +499,7 @@ function renderIdea(job) {
   const choosing = job.status === "paused" && job.gate === "picture";
   const p = job.params || {};
   $("#ideaMeta").textContent = [`“${p.idea}”`, p.picture_model === "flux3" ? "FLUX 3 Image Klein" : "FLUX.2 Klein 9B",
+    p.style === "realistic" ? "realistic" : "figurine", p.base === false ? "no base" : "",
     (p.refs || []).length ? `${p.refs.length} reference photo${p.refs.length > 1 ? "s" : ""}${p.ref_cutout === false ? "" : " (cut out)"}` : "",
     im.candidates.length ? `${im.candidates.length} pictures` : ""].filter(Boolean).join(" · ");
   $("#ideaRefs").innerHTML = (p.refs || []).map((r) => `<img src="${fileUrl(job, r)}" alt="" title="Reference photo">`).join("");

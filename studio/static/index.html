@@ -8,7 +8,7 @@
 <link rel="apple-touch-icon" href="/static/icon-180.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/app.css?v=13">
+<link rel="stylesheet" href="/static/app.css?v=14">
 <script type="module" src="https://cdn.jsdelivr.net/npm/@google/model-viewer@4.0.0/dist/model-viewer.min.js"></script>
 </head>
 <body>
@@ -36,6 +36,10 @@
         <textarea id="idea" rows="4" maxlength="6000" placeholder="Abraham Lincoln&#10;a grumpy wizard cat with a big hat&#10;a chubby frog knight"></textarea>
         <div class="ideaHint">One idea per line; several lines make a batch. A local AI writes a printable figurine prompt
           for each and <span id="ideaModel">FLUX</span> draws it.</div>
+        <div class="ideaOpts">
+          <div class="seg" id="ideaStyle"><button type="button" class="on" data-v="figurine" title="A chunky, stubby collectible toy: prints best">Figurine</button><button type="button" data-v="realistic" title="A detailed scale model with true proportions: thin parts are thickened, but fine detail can still be lost">Realistic</button></div>
+          <label class="check slim"><input type="checkbox" id="ideaBase" checked><span><b>Display base</b><em>a flat, stable bottom to print on</em></span></label>
+        </div>
         <label class="refDrop" id="refDrop">
           <input id="refFiles" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
           <span id="refThumbs" class="refThumbs"></span>
@@ -225,6 +229,6 @@
 
 <div id="lightbox" class="lightbox" hidden><img alt=""><div class="lbCap"></div></div>
 <div id="toast" class="toast" hidden></div>
-<script src="/static/app.js?v=20"></script>
+<script src="/static/app.js?v=21"></script>
 </body>
 </html>

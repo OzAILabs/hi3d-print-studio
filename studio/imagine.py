@@ -74,15 +74,15 @@ MODEL_NAMES = {"flux3": "FLUX 3 Image Klein", "flux2": "FLUX.2 Klein 9B"}
 
 
 # ------------------------------------------------------------------ 1. the LLM fills the slots
-SLOT_SYSTEM = """You plan a figurine that will be 3D printed in a few filament colours. You turn the user's idea into the slots of a fixed picture template.
+SLOT_SYSTEM = """You plan a figure that will be 3D printed in a few filament colours. You turn the user's idea into the slots of a fixed picture template. The request gives STYLE (figurine: a chunky, stubby collectible toy; realistic: a detailed scale model with true proportions) and BASE (yes: it stands on a round display base; no: it stands by itself on the floor).
 
 Reply with ONE JSON object and nothing else (no Markdown, no explanation) with these keys:
 - "name": a short name for the figure, 1 to 4 words; a real person's or a known character's own name.
 - "subject": who or what it is, as a noun phrase that would follow "a figurine of", with one or two describing words that fit THIS idea. A real person's subject always contains their full name.
 - "material": "vinyl" (the default: a smooth collectible toy); "resin" only for menacing or very detailed statues, "clay" for soft round creatures, "wooden" for carved folk toys.
-- "base_detail": usually "" (a plain round disc). Only when it suits the idea, a few words that describe the top of the base, e.g. "covered in grass".
-- "body_shape": always a short, stubby toy: an oversized head, a short round body, thick short arms and legs and big feet. Add only body parts THIS subject really has (never invent wings, tails or extra limbs). Never long, tall, thin or gaunt.
-- "likeness": only for a real, named person (politician, celebrity, historic figure): the 2 or 3 signature features a caricaturist would exaggerate, such as hair, eyebrows, glasses, beard. For anything else: "".
+- "base_detail": "" with BASE no, and usually "" (a plain round disc) with BASE yes. Only when it suits the idea, a few words that describe the top of the base, e.g. "covered in grass".
+- "body_shape": STYLE figurine: always a short, stubby toy: an oversized head, a short round body, thick short arms and legs and big feet (for an object: short, stubby and oversized in the same toy way). STYLE realistic: the subject's true real-world proportions and shape, simplified only where needed to print; never stubby or cartoonish. Add only parts THIS subject really has (never invent wings, tails or extra limbs).
+- "likeness": only for a real, named person (politician, celebrity, historic figure): the 2 or 3 signature features that make them recognisable, such as hair, eyebrows, glasses, beard (exaggerated for STYLE figurine). For anything else: "".
 - "pose_and_props": one or two full sentences starting with "He", "She" or "It": what the figure wears, holds and how it stands. A real person wears their typical, well-known outfit.
 - "appearance": first think about what THIS subject really looks like, in one or two sentences: for a person their real skin tone, hair colour and the colours of their typical outfit; for a creature or object its natural or classic colours.
 - "colours": then, from that appearance, a list of exactly N objects {"colour": ..., "where": ...}. Skin is painted in a natural skin tone (such as light peach, tan or brown), never white or grey. "where" names the parts that colour covers.
@@ -92,19 +92,20 @@ Reply with ONE JSON object and nothing else (no Markdown, no explanation) with t
 Rules for a printable figure:
 - Keep everything the user asked for. Decide everything they left open, once and concretely. Never ask questions, never refuse.
 - One single character or object. No second figure, no pet beside it, no scenery.
-- Compact and chunky: no thin or spindly parts, no capes, no flowing cloth, no hair or clothes that flare out, no flags or banners, no loose chains, no thin spikes. Props are short and thick and rest on the base or are pressed against the body.
+- Solid and printable: no capes, no flowing cloth, no hair or clothes that flare out, no flags or banners, no loose chains, no thin spikes. STYLE figurine: compact and chunky, no thin or spindly parts. STYLE realistic: thin real parts (spokes, cables, rails, straps) are kept but made a little thicker and solid. Props are short and thick and rest on the base or ground, or are pressed against the body.
 - Hair is one solid sculpted shape. Glasses have thick frames sculpted onto the face. Hats sit close to the head.
 - Exactly N colours, each a clearly different hue: never two shades of the same colour (not two greens, not two browns, not black and dark grey, not white and cream). Every visible part, including skin, hair, eyes, clothes, props and the base, is painted in one of the N colours. If a part needs a colour you have no room for, give it one of the N colours already used.
 - No text, logos, numbers, patterns or stripes.
-- Real people are shown as a friendly, respectful caricature. Never mocking, never violent.
+- Real people are shown respectfully: a friendly caricature (STYLE figurine) or a realistic likeness (STYLE realistic). Never mocking, never violent.
 """
 
 
-def slot_request(idea, n, has_refs=False):
+def slot_request(idea, n, has_refs=False, style="figurine", base=True):
+    head = f"STYLE: {style}\nBASE: {'yes' if base else 'no'}\n"
     refs = ("\nPhotos of the subject are given to the picture model, so the face comes from them: leave \"likeness\" "
             "empty, and give no hat, glasses or accessory unless it is part of the subject's best-known look."
             if has_refs else "")
-    return f"N = {n}\nIdea: {idea.strip()}{refs}\n\nReply with the JSON object only, with exactly {n} colours."
+    return f"{head}N = {n}\nIdea: {idea.strip()}{refs}\n\nReply with the JSON object only, with exactly {n} colours."
 
 
 def parse_slots(text, n):
@@ -141,7 +142,7 @@ def _sentence(phrase):
 
 def _and(parts):
     """"skin, hair, helmet" -> "skin, hair and helmet"."""
-    bits = [b.strip() for b in re.split(r",\s*|\s+and\s+", parts) if b.strip()]
+    bits = [b.strip() for b in re.split(r",\s*(?:and\s+)?|\s+and\s+", parts) if b.strip()]
     bits = [re.sub(r"^the\s+", "", b, flags=re.I) for b in bits]
     return bits[0] if len(bits) == 1 else ", ".join(bits[:-1]) + " and " + bits[-1]
 
@@ -164,34 +165,54 @@ def _mostly_light(s):
     return light * 2 > len(s["colours"])
 
 
-def assemble(s, n):
-    """The printable-figurine template from docs/PROMPTS.md with the slots filled in."""
+def assemble(s, n, style="figurine", base=True):
+    """The printable-figure template from docs/PROMPTS.md with the slots filled in.
+
+    style "figurine": a chunky, stubby collectible toy (the default; prints best).
+    style "realistic": a detailed scale model with true proportions; thin parts are thickened.
+    base: on a round display base (a flat, stable bottom to print on) or standing by itself."""
     word = WORDS.get(n, str(n))
+    real = style == "realistic"
     subject = re.sub(r"^(a|an)\s+single\s+", "a ", _clean(s["subject"]), flags=re.I)
-    subject = re.sub(r"^(an?\s+)?(collectible\s+)?(\w+\s+)?figurine\s+of\s+", "", subject, flags=re.I)
-    top = _clean(s["highest_point"])
+    subject = re.sub(r"^(an?\s+)?(collectible\s+)?(\w+\s+)?(figurine|model|statue)\s+of\s+", "", subject, flags=re.I)
+    if subject[:1].islower() and not re.match(r"^(a|an|the|his|her|its|my|your)\s", subject):
+        subject = ("an " if subject[0] in "aeiou" else "a ") + subject      # "stubby mountain bike" -> "a stubby ..."
+    top = re.sub(r"^(the\s+)?(very\s+)?top\s+of\s+", "", _clean(s["highest_point"]), flags=re.I)   # "the top of the top of"
     top = top if re.match(r"^(the|his|her|its)\s", top, flags=re.I) else "the " + top
     detail = re.sub(r"^(an?\s+)?(round,?\s+)?(flat\s+)?(display\s+)?base\s*", "", _clean(s.get("base_detail", "")), flags=re.I)
-    base = "a round, flat display base" + (f" {detail}" if detail else "")
+    stand = (("standing on a round, flat display base" + (f" {detail}" if detail else "")) if base else
+             "standing by itself directly on the plain studio floor, with no base, stand or plinth")
+    bottom = "the bottom of the base" if base else "the lowest point where it touches the floor"
     cols = [f"{_clean(c['colour'])} on the {_and(_clean(c['where']))}" for c in s["colours"]]
     col_text = "; ".join(cols)
     likeness = ""
     if s.get("likeness"):
-        likeness = ("The face is a friendly, instantly recognisable caricature with the signature features "
+        likeness = (f"The face is a respectful, realistic likeness, recognisable at a glance: {_clean(s['likeness'])}. "
+                    if real else
+                    "The face is a friendly, instantly recognisable caricature with the signature features "
                     f"sculpted big and bold: {_clean(s['likeness'])}. ")
         if "glass" in s["likeness"].lower():          # (mentioning glasses otherwise puts glasses on everyone)
-            likeness += "The glasses are thick chunky frames sculpted onto the face. "
-    backdrop = "dark charcoal" if _mostly_light(s) else "light grey"
+            likeness += "The glasses are thick frames sculpted onto the face. "
+    backdrop = "dark charcoal" if _mostly_light(s) and not s.get("dark_figure") else "light grey"
     rim = ", a subtle rim light to separate the dark figure from the backdrop" if s.get("dark_figure") else ""
+    if real:
+        first = (f"A studio product photograph of a single highly detailed, realistic painted resin scale model of {subject}, "
+                 f"{stand}. True-to-life proportions and shapes: {_clean(s['body_shape'])}. Thin real parts such as "
+                 "spokes, cables, rails or straps are modelled a little thicker and solid so they survive 3D printing; "
+                 "nothing floating or sticking far out.")
+        second = likeness + _pose(s["pose_and_props"]) + " No loose chains, no capes, no flowing cloth, no banners."
+    else:
+        first = (f"A studio product photograph of a single collectible {s['material']} figurine of {subject}, {stand}. "
+                 f"The figure is compact, solid and clearly taller than it is wide, with chunky proportions: "
+                 f"{_clean(s['body_shape'])}, no thin or spindly parts, nothing floating or sticking far out from the body.")
+        second = (likeness + _pose(s["pose_and_props"]) +
+                  " Everything is sculpted thick and chunky: no thin spikes, no loose chains, no capes, no flowing cloth, no banners.")
     paras = [
-        f"A studio product photograph of a single collectible {s['material']} figurine of {subject}, standing on {base}. "
-        f"The figure is compact, solid and clearly taller than it is wide, with chunky proportions: {_clean(s['body_shape'])}, "
-        "no thin or spindly parts, nothing floating or sticking far out from the body.",
-        likeness + _pose(s["pose_and_props"]) +
-        " Everything is sculpted thick and chunky: no thin spikes, no loose chains, no capes, no flowing cloth, no banners.",
-        f"The figure is painted in exactly {word} solid matte colours with large clean colour areas: {col_text}. "
-        "No gradients, no weathering, no dry-brushing, no tiny painted patterns, no outlines, no text.",
-        f"The full figure is centered and completely visible from the bottom of the base to the top of "
+        first,
+        second,
+        f"The {'model' if real else 'figure'} is painted in exactly {word} solid matte colours with large clean colour "
+        f"areas: {col_text}. No gradients, no weathering, no dry-brushing, no tiny painted patterns, no outlines, no text.",
+        f"The whole {'model' if real else 'figure'} is centered and completely visible from {bottom} to the top of "
         f"{top}, with a small margin on all sides and nothing cropped. Straight-on front view, "
         "turned very slightly (about 15 degrees), camera at chest height, 85 mm lens, sharp focus throughout. Soft, even, "
         f"diffuse studio lighting from the front with almost no shadows on the figure and no strong highlights{rim}. "
@@ -425,18 +446,21 @@ def colour_problem(slots):
     seen = {}
     for c, f in zip(slots["colours"], fams):
         if f and f in seen:
-            return f"{seen[f]} and {c['colour']} are the same colour family"
+            return f"{seen[f]} and {c['colour']} are the same colour family and would print as one filament; use clearly different hues"
         if f:
             seen[f] = c["colour"]
     return ""
 
 
-async def write_slots(session, idea, n, seed, tries=4, has_refs=False):
+async def write_slots(session, idea, n, seed, tries=4, has_refs=False, style="figurine", base=True):
     """The LLM's slots for an idea, checked; a few attempts with new seeds if one is unusable."""
     await llm.ensure(session)
     why = ""
     for i in range(tries):
-        text = await llm.chat(session, SLOT_SYSTEM, slot_request(idea, n, has_refs), seed + i)
+        request = slot_request(idea, n, has_refs, style, base)
+        if why:                                  # tell it what was wrong with the last answer
+            request += f"\n\nYour previous answer could not be used: {why}. Fix that."
+        text = await llm.chat(session, SLOT_SYSTEM, request, seed + i)
         try:
             slots = parse_slots(text, n)
         except (ValueError, json.JSONDecodeError) as e:
@@ -474,7 +498,7 @@ def _data_url(path, size=None):
     return "data:image/png;base64," + base64.b64encode(Path(path).read_bytes()).decode()
 
 
-async def check_picture(session, path, idea, seed, refs=()):
+async def check_picture(session, path, idea, seed, refs=(), style="figurine", base=True):
     """The LLM's printability check of one candidate picture. With reference photos it sees them
     first and judges the likeness against them instead of from memory."""
     await llm.ensure(session)
@@ -487,6 +511,8 @@ async def check_picture(session, path, idea, seed, refs=()):
                 "clothes), as a caricature toy. Check the last picture. JSON only.")
     else:
         text = f"The idea was: {idea.strip()}\n\nCheck this picture. JSON only."
+    if style == "realistic":
+        text = text.replace("JSON only.", "It is meant as a realistic scale model, so true proportions are right. JSON only.")
     content += [{"type": "image_url", "image_url": {"url": _data_url(path)}}, {"type": "text", "text": text}]
     return parse_check(await llm.chat(session, CHECK_SYSTEM, content, seed, temperature=0.2, max_tokens=400))
 
@@ -519,11 +545,12 @@ def pixel_check(path):
             "plain_backdrop": float(np.percentile(diff[border], 90)) < 40}
 
 
-def score(check, pix):
+def score(check, pix, style="figurine", base=True):
     """Higher is better. Hard failures (cut off, several figures, not a figurine) sink a candidate."""
     s = 0.0
     if check:
-        s += sum(2.0 for k in CHECK_KEYS if check.get(k))
+        keys = [k for k in CHECK_KEYS if not (k == "stubby" and style == "realistic") and not (k == "on_base" and not base)]
+        s += sum(2.0 for k in keys if check.get(k)) * len(CHECK_KEYS) / len(keys)
         s -= sum(6.0 for k in BAD_KEYS if check.get(k))
         s += check.get("matches_idea", 5) * 1.2
         for hard in ("single_subject", "whole_figure", "figurine_photo"):

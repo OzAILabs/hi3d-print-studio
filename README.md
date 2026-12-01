@@ -160,6 +160,12 @@ With **Describe it** (next to *Picture* in New print) you type an idea instead o
 4. **Pick.** With the *Picture* checkpoint ticked you choose, draw more, or edit the prompt and redraw;
    unticked, the best-scoring picture is used and the normal run continues.
 
+**Style and base.** *Figurine* (the default) makes a chunky, stubby collectible toy, which prints best.
+*Realistic* makes a detailed scale model with true proportions; thin real parts (spokes, cables, rails) are
+asked to be a little thicker, but very fine detail can still be lost or break in printing (a realistic bike's
+spokes, for example). *Display base* (on by default) stands the figure on a round base, which gives the print
+a flat, stable bottom; without it the figure stands on its own feet or wheels and may need supports.
+
 **Reference photos** (optional, up to 3) make it look like someone or something in particular: a person, your
 pet, a toy. FLUX 3 uses them for *who* it is while the template still decides the figurine look, and the
 checker then judges the likeness against the photo instead of from memory. *Remove the photos' background*
