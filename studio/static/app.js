@@ -94,12 +94,23 @@ function initForm() {
     updateGo();
   });
   $("#idea").addEventListener("input", updateGo);
-  const setRefs = (list) => {
-    state.refs = [...(list || [])].filter((f) => f.type.startsWith("image/")).slice(0, 3);
-    $("#refThumbs").innerHTML = state.refs.map((f) => `<img src="${URL.createObjectURL(f)}" alt="">`).join("");
+  // Each drop or pick adds photos (up to 3; a 4th replaces the oldest); x removes one.
+  const showRefs = () => {
+    $("#refThumbs").innerHTML = state.refs.map((f, i) =>
+      `<span class="refThumb"><img src="${URL.createObjectURL(f)}" alt=""><button type="button" data-i="${i}" title="Remove this photo">×</button></span>`).join("");
+    $$("#refThumbs button").forEach((b) => b.addEventListener("click", (ev) => {
+      ev.preventDefault(); ev.stopPropagation();          // (inside the label: don't open the file picker)
+      state.refs.splice(+b.dataset.i, 1);
+      showRefs();
+    }));
     $("#refCutWrap").hidden = !state.refs.length;
   };
-  $("#refFiles").addEventListener("change", () => setRefs($("#refFiles").files));
+  const setRefs = (list) => {
+    const added = [...(list || [])].filter((f) => f.type.startsWith("image/"));
+    state.refs = [...state.refs, ...added].slice(-3);
+    showRefs();
+  };
+  $("#refFiles").addEventListener("change", () => { setRefs($("#refFiles").files); $("#refFiles").value = ""; });
   ["dragenter", "dragover"].forEach((e) => $("#refDrop").addEventListener(e, (ev) => { ev.preventDefault(); $("#refDrop").classList.add("over"); }));
   ["dragleave", "drop"].forEach((e) => $("#refDrop").addEventListener(e, (ev) => { ev.preventDefault(); $("#refDrop").classList.remove("over"); }));
   $("#refDrop").addEventListener("drop", (ev) => setRefs(ev.dataTransfer.files));
