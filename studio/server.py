@@ -13,6 +13,7 @@ import copy
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -27,6 +28,7 @@ from aiohttp import web
 # The embedded Python's ._pth file leaves the script folder off sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from stages import NODE_STAGE, SHOT_LABELS, STAGE_NODES, STAGE_SECONDS, STAGES, WORK  # noqa: E402
+import imagine  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -73,7 +75,10 @@ by_prompt: dict[str, str] = {}
 listeners: set[asyncio.Queue] = set()
 engine = {"state": "starting", "detail": "", "process": None}
 web_procs: set = set()          # webmodel.py helpers currently running
-ACTIVE = ("submitting", "queued", "running", "paused")
+ACTIVE = ("imagining", "waiting", "submitting", "queued", "running", "paused")
+imagine_lock = asyncio.Lock()   # one picture at a time: the LLM and the picture model share the GPU
+PICTURES = 4                    # candidate pictures per round
+GOOD_PICTURE = 20.0             # a candidate scoring this (see imagine.score) needs no second round
 
 
 def log(msg):
@@ -114,6 +119,9 @@ def read_shape_check(job):
 def public(job):
     out = {k: v for k, v in job.items() if not k.startswith("_")}
     out["can_retry_print"] = job.get("status") == "failed" and print_step_failed(job)
+    st = job.get("stages", {})
+    out["can_rerun_print"] = (job.get("status") == "failed" and not out["can_retry_print"] and not job.get("project")
+                              and st.get("print", {}).get("state") == "failed" and st.get("seal", {}).get("state") == "done")
     return out
 
 
@@ -140,6 +148,12 @@ async def reattach(app):
     async with session.get(COMFY_URL + "/queue") as r:
         q = await r.json()
     live = {item[1] for item in q.get("queue_running", []) + q.get("queue_pending", [])}
+    for job in list(jobs.values()):              # cut short while making a picture or a side view: carry on
+        if job.get("status") == "imagining":
+            log(f"resuming the picture for job {job['id']}")
+            asyncio.create_task(run_imagine(app, job))
+        elif job.get("status") == "waiting":
+            asyncio.create_task(rescue_with_side_view(app, job))
     for job in list(jobs.values()):
         if job.get("status") == "paused":          # make sure its checkpoint preview exists
             out_dir = COMFY_OUT / "studio" / job["id"]
@@ -155,6 +169,8 @@ async def reattach(app):
             continue
         if await collect_finished(app, job):
             log(f"collected job {job['id']} that finished while the studio was not listening")
+        elif job.get("image_name"):
+            await recover_lost(app, job)
         else:
             job["status"] = "interrupted"
             job["error"] = "The engine stopped while this job ran."
@@ -214,8 +230,14 @@ async def watchdog(app):
         await asyncio.sleep(20)
         if engine["state"] != "ready":
             continue
+        try:
+            async with app["session"].get(COMFY_URL + "/queue") as r:
+                q = await r.json()
+            live = {item[1] for item in q.get("queue_running", []) + q.get("queue_pending", [])}
+        except Exception:
+            continue
         for job in list(jobs.values()):
-            if job.get("status") in ("queued", "running") and job.get("prompt_id"):
+            if job.get("status") in ("queued", "running") and job.get("prompt_id") and not job.get("_silent_check"):
                 try:
                     pid = job["prompt_id"]
                     async with app["session"].get(f"{COMFY_URL}/history/{pid}") as r:
@@ -223,8 +245,29 @@ async def watchdog(app):
                     if hist and (hist.get("status") or {}).get("completed") is not None:
                         log(f"watchdog: job {job['id']} finished without its final event; collecting")
                         await collect_finished(app, job)
+                    elif not hist and pid not in live:
+                        # the engine restarted (or crashed) and lost this job's work
+                        job["_lost"] = job.get("_lost", 0) + 1
+                        if job["_lost"] >= 2:
+                            await recover_lost(app, job)
+                    else:
+                        job.pop("_lost", None)
                 except Exception as e:
                     log(f"watchdog error: {e!r}")
+
+
+async def recover_lost(app, job):
+    """A job's work vanished with an engine restart: run its current step again once, else give up."""
+    job.pop("_lost", None)
+    if job.get("resubmitted"):
+        job["status"] = "interrupted"
+        job["error"] = "The engine stopped while this job ran (twice)."
+        save_job(job)
+        await broadcast(job)
+        return
+    job["resubmitted"] = True
+    log(f"job {job['id']}: its work was lost with an engine restart; running the {job.get('phase', 'full')} step again")
+    await submit_phase(app, job, job.get("phase") or "full")
 
 
 async def broadcast(job):
@@ -372,6 +415,13 @@ async def on_comfy(app, ev):
         return
     elif kind == "execution_error":
         job["error"] = f"{data.get('node_type')}: {data.get('exception_message', '').strip()[:600]}"
+        if (data.get("node_type") == "Hi3DColourPrint3MF" and not job.get("print_retried")
+                and re.search(r"allocate|MemoryError|out of memory", job["error"], re.I)):
+            # RAM ran out in the last step: unload the models and run it again (everything before it is cached)
+            job["print_retried"] = True
+            log(f"job {jid}: print step ran out of memory; retrying it with the models unloaded")
+            asyncio.create_task(rerun_print(app, job))
+            return
         await finish(app, job, ok=False)
         return
     elif kind == "execution_interrupted":
@@ -508,6 +558,11 @@ async def phase_done(app, job):
     if phase == "full":
         await finish(app, job, ok=True)
         return
+    if phase == "shape" and "shape" not in job["params"].get("gates", []):
+        if not job.get("_silent_check"):       # (the watchdog can report the same finished phase again)
+            job["_silent_check"] = True
+            asyncio.create_task(silent_shape_check(app, job))
+        return
     now = time.time()
     upto = {"shape": ["cutout", "shape"], "detail": ["cutout", "shape", "prep", "hi3d512", "hi3d1024"]}[phase]
     for key in upto:                       # everything this phase ran is finished, by definition
@@ -530,6 +585,10 @@ async def finish(app, job, ok, status=None):
             st.update(state="done" if ok else "failed", seconds=round(now - st.get("started", now), 1))
             if ok:
                 st["fraction"] = 1.0
+    pic = job["stages"].get("picture")
+    if pic and pic["state"] == "running":
+        pic.update(state="failed", seconds=round(now - pic.get("started", now), 1))
+        pic.pop("step", None)
     job["status"] = status or ("done" if ok else "failed")
     job["gate"] = None
     job["finished"] = now
@@ -541,6 +600,122 @@ async def finish(app, job, ok, status=None):
             job["error"] = job.get("error") or "The print file was not written; see the report."
     save_job(job)
     await broadcast(job)
+
+
+async def silent_shape_check(app, job):
+    """No shape checkpoint ticked: look at the shape anyway; a flat slab gets one rescue with a side view."""
+    for _ in range(120):                    # the depth is measured once the shape's preview is made
+        if job.get("shape_check") or job.get("status") == "cancelled":
+            break
+        await asyncio.sleep(1)
+    if job.get("status") == "cancelled":
+        return
+    flat = (job.get("shape_check") or {}).get("level") == "flat"
+    if flat and not job.get("side_view"):
+        log(f"job {job['id']}: flat shape (depth {job['shape_check']['depth']}), retrying with a side view")
+        await rescue_with_side_view(app, job)
+        return
+    await submit_phase(app, job, next_phase(job))
+
+
+def reset_gate(job, gate_name, new_seeds=True):
+    """Forget a checkpoint's stage so it runs again (new seeds: a different result)."""
+    gate = GATES[gate_name]
+    if new_seeds:
+        for nid in gate["seeds"]:
+            job["seeds"][nid] = random.randint(1, 10_000_000)
+    for key in gate["reset"]:
+        job["stages"][key].update(state="pending", fraction=0.0)
+        for k in ("seconds", "step", "started"):
+            job["stages"][key].pop(k, None)
+        job["_done_nodes"] -= WORK[key]
+    job["models"].pop(gate["model"], None)
+    if gate["model"] == "coarse":
+        job.pop("shape_check", None)
+
+
+async def hold_gpu(job):
+    """Wait until no other job is using the engine, then take the picture lock (release it when done).
+    FLUX must never load while another job's 3D run is in the engine: they would share the RAM."""
+    while True:
+        while (gpu_busy(job) or imagine_lock.locked()) and job.get("status") != "cancelled":
+            await asyncio.sleep(3)
+        if job.get("status") == "cancelled":
+            return False
+        await imagine_lock.acquire()
+        if not gpu_busy(job):
+            return True
+        imagine_lock.release()
+
+
+async def rescue_with_side_view(app, job):
+    """Draw a side view of the job's picture with FLUX, then build the shape again from both views."""
+    session = app["session"]
+    job["status"] = "running"
+    job["stages"]["shape"].update(state="running", step="waiting to draw a side view")
+    save_job(job)
+    await broadcast(job)
+    job["status"] = "waiting"                # not "running": other jobs must not wait for this one
+    if not await hold_gpu(job):
+        return
+    job["status"] = "running"
+    job["stages"]["shape"]["step"] = "drawing a side view"
+    await broadcast(job)
+    try:
+        await free_engine_models(app)
+        prefix = f"studio/{job['id']}/side"
+        g = imagine.edit_graph(imagine.SIDE_VIEW_PROMPT, [job["image_name"]], job["params"]["seed"] + 31, prefix)
+        out = await imagine.run_graph(session, g, CLIENT_ID)
+        img = imagine.images(out, "9")[0]
+        data = (COMFY_OUT / img.get("subfolder", "") / img["filename"]).read_bytes()
+        (job_dir(job["id"]) / "side_view.png").write_bytes(data)
+        form = aiohttp.FormData()
+        form.add_field("image", data, filename=f"{job['id']}_side.png")
+        form.add_field("subfolder", "studio")
+        form.add_field("overwrite", "true")
+        async with session.post(COMFY_URL + "/upload/image", data=form) as r:
+            up = await r.json()
+        job["side_view"] = f"{up.get('subfolder', 'studio')}/{up['name']}"
+        await free_engine_models(app)
+    except Exception as e:
+        log(f"side view for {job['id']} failed: {e!r}")
+        job["side_view_error"] = str(e)[:300]
+        imagine_lock.release()
+        await submit_phase(app, job, next_phase(job))      # carry on with the flat shape
+        return
+    imagine_lock.release()
+    if job.get("status") == "cancelled":
+        return
+    job["side_view_flat_depth"] = (job.get("shape_check") or {}).get("depth")
+    reset_gate(job, "shape", new_seeds=False)           # same seeds: only the extra view changes
+    job["tries"] = job.get("tries", 1) + 1
+    await submit_phase(app, job, "shape")
+
+
+async def rerun_print(app, job):
+    """Run the last (print) step again: the engine still holds everything before it."""
+    try:
+        await app["session"].post(COMFY_URL + "/free", json={"unload_models": True},
+                                  timeout=aiohttp.ClientTimeout(total=20))
+    except Exception:
+        pass
+    job["error"] = None
+    for key, st in job["stages"].items():     # the print step, and any stage marked failed with it
+        if key == "print" or st["state"] == "failed":
+            st.update(state="pending", fraction=0.0)
+            for k in ("seconds", "step", "started"):
+                st.pop(k, None)
+            job["_done_nodes"] -= WORK.get(key, set())
+    job["finished"] = None
+    await submit_phase(app, job, "full")
+
+
+async def api_rerun_print(request):
+    job = jobs.get(request.match_info["jid"])
+    if not job or not public(job).get("can_rerun_print"):
+        raise web.HTTPBadRequest(text="Only a job whose print step failed can run it again")
+    asyncio.create_task(rerun_print(request.app, job))
+    return web.json_response({"ok": True})
 
 
 # ------------------------------------------------------------------ submitting jobs
@@ -569,12 +744,26 @@ def build_prompt(job, image_name, phase="full"):
         p["906"] = {"class_type": "PreviewImage", "inputs": {"images": ["905", 0]}}
         p["375"]["inputs"]["reference"] = ["904", 0]
         pr["picture"] = ["905", 0]
+    if job.get("side_view") and s["shape_model"] == "trellis2":
+        # Rescue for a flat shape: TRELLIS.2 also sees a side view drawn by FLUX; ComfyUI averages the
+        # model's predictions over the two conditionings at every step (TRELLIS's "multidiffusion").
+        p["910"] = {"class_type": "LoadImage", "inputs": {"image": job["side_view"]}}
+        p["911"] = {"class_type": "RemoveBackground", "inputs": {"bg_removal_model": ["193", 0], "image": ["910", 0]}}
+        p["912"] = {"class_type": "ImageCropToMask", "inputs": dict(p["312"]["inputs"], images=["910", 0], masks=["911", 0])}
+        p["913"] = {"class_type": "Trellis2Conditioning", "inputs": {"clip_vision_model": ["15", 0], "image": ["912", 0]}}
+        p["914"] = {"class_type": "ConditioningCombine", "inputs": {"conditioning_1": ["299", 0], "conditioning_2": ["913", 0]}}
+        p["915"] = {"class_type": "ConditioningCombine", "inputs": {"conditioning_1": ["299", 1], "conditioning_2": ["913", 1]}}
+        p["916"] = {"class_type": "PreviewImage", "inputs": {"images": ["912", 0]}}
+        p["314"]["inputs"]["on_true"] = ["914", 0]
+        p["315"]["inputs"]["on_true"] = ["915", 0]
     if phase == "full":
         return p
     # Only what this checkpoint (and the ones before it) needs.
     outputs = []
     for g in GATE_ORDER[:GATE_ORDER.index(phase) + 1]:
         outputs += GATES[g]["outputs"]
+    if "916" in p:
+        outputs.append("916")
     keep, stack = set(), list(outputs)
     while stack:
         nid = stack.pop()
@@ -585,8 +774,16 @@ def build_prompt(job, image_name, phase="full"):
     return {nid: node for nid, node in p.items() if nid in keep}
 
 
+def auto_side(job):
+    """Rescue a flat shape with a FLUX side view by itself (unattended runs)."""
+    p = job["params"]
+    return p.get("auto_side", True) and p["shape_model"] == "trellis2" and imagine.image_model() is not None
+
+
 def first_phase(job):
     gates = [g for g in GATE_ORDER if g in job["params"].get("gates", [])]
+    if auto_side(job) and "shape" not in gates:
+        return "shape"                      # a silent check: continues by itself unless the shape is flat
     return gates[0] if gates else "full"
 
 
@@ -600,6 +797,8 @@ def next_phase(job):
 async def submit(app, job, image_path):
     """Upload the picture once, then start the first phase."""
     session = app["session"]
+    while imagine_lock.locked() and job.get("status") != "cancelled":
+        await asyncio.sleep(2)
     if engine["state"] != "ready":
         await ensure_engine(app)
     form = aiohttp.FormData()
@@ -617,6 +816,7 @@ async def submit(app, job, image_path):
 async def submit_phase(app, job, phase):
     if job.get("status") == "cancelled":
         return
+    job.pop("_silent_check", None)
     prompt = build_prompt(job, job["image_name"], phase)
     async with app["session"].post(COMFY_URL + "/prompt", json={"prompt": prompt, "client_id": CLIENT_ID}) as r:
         res = await r.json()
@@ -639,13 +839,15 @@ def new_job(params, image_bytes, filename):
     d = job_dir(jid)
     d.mkdir(parents=True)
     ext = Path(filename).suffix.lower() if Path(filename).suffix.lower() in (".png", ".jpg", ".jpeg", ".webp") else ".png"
-    (d / f"input{ext}").write_bytes(image_bytes)
+    if image_bytes is not None:
+        (d / f"input{ext}").write_bytes(image_bytes)
     weights = dict(STAGE_SECONDS)
     if params["colour_quality"] != "best":
         weights["paint"] = 300
     job = {
         "id": jid, "name": params.get("name") or Path(filename).stem, "created": time.time(),
-        "status": "submitting", "params": params, "input": f"input{ext}", "progress": 0.0,
+        "status": "submitting", "params": params, "input": f"input{ext}" if image_bytes is not None else None,
+        "progress": 0.0,
         "eta_seconds": None, "current_stage": None, "error": None, "shots": [], "models": {},
         "outputs": {}, "summary": None, "project": None,
         "stages": {key: {"state": "pending", "fraction": 0.0, "title": title,
@@ -655,8 +857,169 @@ def new_job(params, image_bytes, filename):
         "seeds": {nid: params["seed"] + int(nid) for nid in SEED_INPUTS},
         "phase": None, "gate": None,
     }
+    if image_bytes is None:            # made from an idea: the picture is the first stage
+        job["stages"] = {"picture": {"state": "pending", "fraction": 0.0, "title": "Picture",
+                                     "description": "Writing the prompt and drawing the picture"}, **job["stages"]}
+        job["imagine"] = {"idea": params["idea"], "state": "waiting", "prompt": None, "slots": None,
+                          "candidates": [], "rounds": 0, "chosen": None}
+        job["status"] = "imagining"
     jobs[jid] = job
     return job, d / f"input{ext}"
+
+
+# ------------------------------------------------------------------ idea -> picture
+def gpu_busy(job):
+    """Another job is using the engine (or the GPU) right now."""
+    return any(j is not job and (j.get("status") in ("submitting", "queued", "running")
+                                 or j.get("recolouring") or j.get("splitting")) for j in jobs.values())
+
+
+def best_candidate(job):
+    cands = job["imagine"]["candidates"]
+    return max(range(len(cands)), key=lambda i: cands[i]["score"]) if cands else 0
+
+
+async def set_picture_stage(job, state=None, fraction=None, note=None):
+    st = job["stages"]["picture"]
+    if state:
+        if state == "running" and st["state"] != "running":
+            st["started"] = time.time()
+        if state == "done":
+            st["seconds"] = round(time.time() - st.get("started", time.time()), 1)
+            st.pop("step", None)
+        st["state"] = state
+    if fraction is not None:
+        st["fraction"] = fraction
+    if note is not None:
+        st["step"] = note
+    job["current_stage"] = "picture"
+    save_job(job)
+    await broadcast(job)
+
+
+async def free_engine_models(app):
+    try:
+        await app["session"].post(COMFY_URL + "/free", json={"unload_models": True, "free_memory": True},
+                                  timeout=aiohttp.ClientTimeout(total=20))
+    except Exception:
+        pass
+
+
+async def run_imagine(app, job):
+    """Idea -> prompt (LLM) -> candidate pictures (FLUX) -> checked by the LLM -> picked or shown."""
+    im, s = job["imagine"], job["params"]
+    session = app["session"]
+    jdir = job_dir(job["id"])
+    cancelled = lambda: job.get("status") != "imagining"          # noqa: E731
+    im["state"] = "waiting"
+    await set_picture_stage(job, "running", 0.02, "waiting for the GPU")
+    while True:        # wait for the GPU to be free, then hold it (never wait for the GPU while holding it)
+        while (gpu_busy(job) or imagine_lock.locked()) and not cancelled():
+            await asyncio.sleep(3)
+        if cancelled():
+            return
+        await imagine_lock.acquire()
+        if not gpu_busy(job):
+            break
+        imagine_lock.release()
+    try:
+        await set_picture_stage(job, note="")
+        loop = asyncio.get_running_loop()
+        try:
+            if engine["state"] != "ready":
+                await ensure_engine(app)
+            await free_engine_models(app)
+            if not im.get("prompt"):
+                im["state"] = "writing"
+                await set_picture_stage(job, fraction=0.08, note="writing the prompt")
+                slots = await imagine.write_slots(session, im["idea"], int(s["colours"]), s["seed"] + 101 * job.get("tries", 1))
+                im["slots"] = slots
+                im["prompt"] = imagine.assemble(slots, int(s["colours"]))
+                im.pop("edited", None)
+                if not s.get("name") and slots.get("name"):
+                    job["name"] = slots["name"][:60]
+            rounds = 1 if "picture" in s["gates"] else 2
+            for r in range(rounds):
+                if cancelled():
+                    return
+                await loop.run_in_executor(pool, imagine.llm.stop)        # the picture model needs the memory
+                im["state"] = "drawing"
+                im["rounds"] += 1
+                rnd = im["rounds"]
+                await set_picture_stage(job, fraction=0.15 + 0.3 * r, note=f"drawing {PICTURES} pictures")
+                seed = s["seed"] + 7919 * rnd
+                graph = imagine.picture_graph(im["prompt"], seed, PICTURES, f"studio/{job['id']}/picture_{rnd}",
+                                              s.get("picture_model"))
+                outputs = await imagine.run_graph(session, graph, CLIENT_ID,
+                                                  on_prompt_id=lambda pid: job.__setitem__("_imagine_pid", pid))
+                job.pop("_imagine_pid", None)
+                if cancelled():
+                    return
+                (jdir / "candidates").mkdir(exist_ok=True)
+                new = []
+                for k, img in enumerate(imagine.images(outputs, "9")):
+                    src = COMFY_OUT / img.get("subfolder", "") / img["filename"]
+                    rel = f"candidates/r{rnd}_{k}.png"
+                    shutil.copyfile(src, jdir / rel)
+                    new.append({"file": rel, "round": rnd, "seed": seed, "index": k})
+                await free_engine_models(app)                              # and now the LLM needs it
+                im["state"] = "checking"
+                await set_picture_stage(job, fraction=0.3 + 0.3 * r, note="checking the pictures")
+                for k, c in enumerate(new):
+                    if cancelled():
+                        return
+                    path = jdir / c["file"]
+                    try:
+                        c["check"] = await imagine.check_picture(session, path, im["idea"], seed + k)
+                    except Exception as e:
+                        log(f"picture check failed: {e!r}")
+                        c["check"] = None
+                    c["pixels"] = await loop.run_in_executor(pool, imagine.pixel_check, path)
+                    c["score"] = imagine.score(c["check"], c["pixels"])
+                    im["candidates"].append(c)
+                    job["shots"].append({"label": f"Picture {len(im['candidates'])} · score {c['score']:.0f}",
+                                         "file": c["file"], "stage": "picture", "t": time.time()})
+                    save_job(job)
+                    await broadcast(job)
+                if max(c["score"] for c in im["candidates"]) >= GOOD_PICTURE:
+                    break
+            await loop.run_in_executor(pool, imagine.llm.stop)
+            if cancelled():
+                return
+            if "picture" in s["gates"]:
+                im["state"] = "choose"
+                job["status"] = "paused"
+                job["gate"] = "picture"
+                await set_picture_stage(job, fraction=0.95, note="pick a picture")
+                return
+            await use_picture(app, job, best_candidate(job))
+        except Exception as e:
+            await loop.run_in_executor(pool, imagine.llm.stop)
+            if cancelled():
+                return
+            log(f"picture for {job['id']} failed: {e!r}")
+            im["state"] = "failed"
+            job["stages"]["picture"]["state"] = "failed"
+            job["error"] = f"Could not make the picture: {e}"[:600]
+            await finish(app, job, ok=False)
+    finally:
+        imagine_lock.release()
+
+
+async def use_picture(app, job, i):
+    """The chosen candidate becomes the job's picture; the normal 3D run starts from it."""
+    im = job["imagine"]
+    im["chosen"] = i
+    im["state"] = "done"
+    src = job_dir(job["id"]) / im["candidates"][i]["file"]
+    dst = job_dir(job["id"]) / "input.png"
+    shutil.copyfile(src, dst)
+    job["input"] = "input.png"
+    job["status"] = "submitting"
+    job["gate"] = None
+    job["tries"] = 1
+    await set_picture_stage(job, "done", 1.0)
+    asyncio.create_task(submit(app, job, dst))
 
 
 # json can't store sets: keep them private and rebuild on load
@@ -696,8 +1059,11 @@ async def api_create(request):
             image = await part.read()
         else:
             params[part.name] = (await part.text()).strip()
-    if not image:
+    idea = params.get("idea", "").strip()[:600]
+    if not image and not idea:
         raise web.HTTPBadRequest(text="No picture")
+    if not image and not imagine.available():
+        raise web.HTTPBadRequest(text="Making pictures from a description is not installed: run setup/install_imagine.sh")
     clean = {
         "name": params.get("name", "")[:80],
         "height_mm": max(30.0, min(180.0, float(params.get("height_mm", 100)))),
@@ -706,14 +1072,23 @@ async def api_create(request):
         "colour_quality": "best" if params.get("colour_quality", "best") == "best" else "fast",
         "shape_model": "pixal3d" if params.get("shape_model") == "pixal3d" else "trellis2",
         "seed": int(params["seed"]) if params.get("seed", "").isdigit() else random.randint(1, 10_000_000),
-        "gates": [g for g in GATE_ORDER if params.get(f"gate_{g}", "1") == "1"],
+        "gates": [g for g in GATE_ORDER if params.get(f"gate_{g}", "1") == "1"]
+                 + (["picture"] if not image and params.get("gate_picture", "1") == "1" else []),
         "ink_cleanup": params.get("ink_cleanup") == "1",
         "batch": params.get("batch", "")[:40],
     }
-    job, image_path = new_job(clean, image, filename)
+    if not image:
+        clean["idea"] = idea
+        clean["picture_model"] = imagine.image_model()
+    job, image_path = new_job(clean, image, "idea.png" if not image else filename)
+    if not image and not clean["name"]:
+        job["name"] = idea.splitlines()[0][:40]
     save_job(job)
     await broadcast(job)
-    asyncio.create_task(submit(request.app, job, image_path))
+    if image:
+        asyncio.create_task(submit(request.app, job, image_path))
+    else:
+        asyncio.create_task(run_imagine(request.app, job))
     return web.json_response(public(job), dumps=json.dumps)
 
 
@@ -721,6 +1096,14 @@ async def api_continue(request):
     job = jobs.get(request.match_info["jid"])
     if not job or job.get("status") != "paused":
         raise web.HTTPBadRequest(text="This job is not waiting at a checkpoint")
+    if job.get("gate") == "picture":
+        body = await request.json() if request.can_read_body else {}
+        cands = job["imagine"]["candidates"]
+        pick = int(body.get("pick", best_candidate(job)))
+        if not 0 <= pick < len(cands):
+            raise web.HTTPBadRequest(text="No such picture")
+        await use_picture(request.app, job, pick)
+        return web.json_response({"ok": True})
     await submit_phase(request.app, job, next_phase(job))
     return web.json_response({"ok": True})
 
@@ -728,21 +1111,39 @@ async def api_continue(request):
 async def api_retry(request):
     """Run the checkpoint's stage again with new seeds (a different shape / different detail)."""
     job = jobs.get(request.match_info["jid"])
+    if job and job.get("status") == "paused" and job.get("gate") == "picture":
+        # draw more pictures: the same prompt, an edited one, or a newly written one
+        body = await request.json() if request.can_read_body else {}
+        im = job["imagine"]
+        if body.get("prompt", "").strip():
+            im["prompt"] = body["prompt"].strip()[:6000]
+            im["edited"] = True
+        elif body.get("rewrite"):
+            im["prompt"] = None
+        job.update(status="imagining", gate=None)
+        job["tries"] = job.get("tries", 1) + 1
+        save_job(job)
+        await broadcast(job)
+        asyncio.create_task(run_imagine(request.app, job))
+        return web.json_response({"ok": True})
     if not job or job.get("status") != "paused" or job.get("gate") not in GATES:
         raise web.HTTPBadRequest(text="This job is not waiting at a checkpoint")
-    gate = GATES[job["gate"]]
-    for nid in gate["seeds"]:
-        job["seeds"][nid] = random.randint(1, 10_000_000)
-    for key in gate["reset"]:
-        job["stages"][key].update(state="pending", fraction=0.0)
-        for k in ("seconds", "step", "started"):
-            job["stages"][key].pop(k, None)
-        job["_done_nodes"] -= WORK[key]
-    job["models"].pop(gate["model"], None)
-    if gate["model"] == "coarse":
-        job.pop("shape_check", None)
+    reset_gate(job, job["gate"])
     job["tries"] = job.get("tries", 1) + 1
     await submit_phase(request.app, job, job["gate"])
+    return web.json_response({"ok": True})
+
+
+async def api_side_view(request):
+    """At the shape checkpoint: build the shape again with a side view drawn by FLUX."""
+    job = jobs.get(request.match_info["jid"])
+    if not job or job.get("status") != "paused" or job.get("gate") != "shape":
+        raise web.HTTPBadRequest(text="This job is not waiting at the shape checkpoint")
+    if job["params"]["shape_model"] != "trellis2" or imagine.image_model() is None:
+        raise web.HTTPBadRequest(text="A side view needs TRELLIS.2 and a picture model (FLUX)")
+    job["side_view"] = None
+    job["gate"] = None
+    asyncio.create_task(rescue_with_side_view(request.app, job))
     return web.json_response({"ok": True})
 
 
@@ -755,6 +1156,17 @@ async def api_cancel(request):
         await finish(request.app, job, ok=False, status="cancelled")
         return web.json_response({"ok": True})
     session = request.app["session"]
+    if job.get("status") == "imagining":
+        job["error"] = "Cancelled."
+        await finish(request.app, job, ok=False, status="cancelled")
+        pid = job.get("_imagine_pid")
+        if pid:
+            await session.post(COMFY_URL + "/queue", json={"delete": [pid]})
+            async with session.get(COMFY_URL + "/queue") as r:
+                q = await r.json()
+            if pid in [item[1] for item in q.get("queue_running", [])]:
+                await session.post(COMFY_URL + "/interrupt", json={"prompt_id": pid})
+        return web.json_response({"ok": True})
     pid = job.get("prompt_id")
     async with session.get(COMFY_URL + "/queue") as r:
         q = await r.json()
@@ -824,6 +1236,7 @@ async def api_stop_all(request):
             proc.kill()
         except ProcessLookupError:
             pass
+    await asyncio.get_running_loop().run_in_executor(pool, imagine.llm.stop)
 
     restarted = False
     timeout = aiohttp.ClientTimeout(total=10)
@@ -1084,7 +1497,10 @@ async def api_status(request):
     except Exception:
         pass
     return web.json_response({"engine": {k: v for k, v in engine.items() if k != "process"}, "gpu": gpu,
-                              "split_installed": split_installed()})
+                              "split_installed": split_installed(),
+                              "side_view": imagine.image_model() is not None,
+                              "imagine": {"available": imagine.available(),
+                                          "model": imagine.MODEL_NAMES.get(imagine.image_model())}})
 
 
 async def api_events(request):
@@ -1140,6 +1556,8 @@ def main():
         web.post("/api/jobs/{jid}/cancel", api_cancel),
         web.post("/api/jobs/{jid}/continue", api_continue),
         web.post("/api/jobs/{jid}/retry", api_retry),
+        web.post("/api/jobs/{jid}/side-view", api_side_view),
+        web.post("/api/jobs/{jid}/rerun-print", api_rerun_print),
         web.post("/api/jobs/{jid}/open-bambu", api_open_bambu),
         web.post("/api/jobs/{jid}/recolour", api_recolour),
         web.post("/api/jobs/{jid}/split", api_split),

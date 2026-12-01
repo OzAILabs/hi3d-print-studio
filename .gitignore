@@ -17,3 +17,6 @@ setup_*.sh
 setup*.log
 result.json
 parts/
+
+# Describe it: llama.cpp, its models and download caches (setup/install_imagine.sh)
+llm/

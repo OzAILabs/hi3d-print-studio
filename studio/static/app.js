@@ -1,11 +1,21 @@
 // Hi3D Print Studio front end: live job state over Server-Sent Events, no framework.
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
-const state = { jobs: {}, sel: null, tab: "live", model: null, autoTab: true, files: [] };
+const state = { jobs: {}, sel: null, tab: "live", model: null, autoTab: true, files: [], mode: "picture", pick: {} };
 
 const STAGE_ICONS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
-const ACTIVE = new Set(["submitting", "queued", "running", "paused"]);
+const ACTIVE = new Set(["imagining", "waiting", "submitting", "queued", "running", "paused"]);
+const NO_PICTURE = "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#10131a"/><path d="M32 14 47 23v18L32 50 17 41V23Z" fill="none" stroke="#7c8cff" stroke-width="2" opacity=".7"/></svg>');
+// The job's picture: the one it was given or chose, else its first candidate so far.
+function thumbOf(job) {
+  if (job.input) return fileUrl(job, job.input);
+  const c = ((job.imagine || {}).candidates || [])[0];
+  return c ? fileUrl(job, c.file) : NO_PICTURE;
+}
 const GATE_TEXT = {
+  picture: ["Pick the picture",
+    "Click the picture to build (the best-scoring one is selected), then continue. Or draw 4 more, or edit the prompt below and redraw.",
+    null],
   shape: ["Check the shape",
     "Spin it in the 3D view. Wrong pose, an extra tail, a missing arm or a strange back? Try another shape (about 2 minutes) instead of waiting for the whole run.",
     "coarse"],
@@ -23,7 +33,7 @@ function fmtDur(s) {
   return `${sec} s`;
 }
 const fmtDate = (t) => new Date(t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-const statusText = { submitting: "Starting", queued: "Queued", running: "Running", paused: "Waiting for you", done: "Done", failed: "Failed", cancelled: "Cancelled", interrupted: "Interrupted" };
+const statusText = { imagining: "Making the picture", waiting: "Waiting for the GPU", submitting: "Starting", queued: "Queued", running: "Running", paused: "Waiting for you", done: "Done", failed: "Failed", cancelled: "Cancelled", interrupted: "Interrupted" };
 const fileUrl = (job, rel) => `/files/${job.id}/${rel}`;
 
 function toast(msg) {
@@ -54,10 +64,38 @@ function initForm() {
     $("#go").textContent = batch ? `Make ${files.length} prints` : "Make it";
     updateBatchNote();
   };
+  const ideas = () => $("#idea").value.split("\n").map((l) => l.trim()).filter(Boolean);
   const updateBatchNote = () => {
-    $("#batchNote").hidden = !(state.files.length > 1 && ($("#gateShape").checked || $("#gateDetail").checked));
+    const many = state.mode === "idea" ? ideas().length > 1 : state.files.length > 1;
+    const gates = ["#gateShape", "#gateDetail", ...(state.mode === "idea" ? ["#gatePicture"] : [])];
+    $("#batchNote").hidden = !(many && gates.some((s) => $(s).checked));
   };
-  ["#gateShape", "#gateDetail"].forEach((s) => $(s).addEventListener("change", updateBatchNote));
+  const updateGo = () => {
+    if (state.mode === "idea") {
+      const n = ideas().length;
+      $("#go").disabled = !n;
+      $("#go").textContent = n > 1 ? `Make ${n} prints` : "Make it";
+      $("#name").disabled = n > 1;
+      $("#name").placeholder = n > 1 ? "From each idea" : "Named by the AI";
+    } else {
+      const n = state.files.length;
+      $("#go").disabled = !n;
+      $("#go").textContent = n > 1 ? `Make ${n} prints` : "Make it";
+      $("#name").disabled = n > 1;
+      $("#name").placeholder = n > 1 ? "From each file name" : n ? state.files[0].name.replace(/\.[^.]+$/, "") : "From the file name";
+    }
+    updateBatchNote();
+  };
+  $("#source").addEventListener("click", (e) => {
+    if (e.target.tagName !== "BUTTON") return;
+    state.mode = e.target.dataset.v;
+    $("#ideaBox").hidden = state.mode !== "idea";
+    $("#drop").hidden = state.mode === "idea";
+    $("#gatePictureWrap").hidden = state.mode !== "idea";
+    updateGo();
+  });
+  $("#idea").addEventListener("input", updateGo);
+  ["#gateShape", "#gateDetail", "#gatePicture"].forEach((s) => $(s).addEventListener("change", updateBatchNote));
   file.addEventListener("change", () => setFiles(file.files));
   ["dragenter", "dragover"].forEach((e) => drop.addEventListener(e, (ev) => { ev.preventDefault(); drop.classList.add("over"); }));
   ["dragleave", "drop"].forEach((e) => drop.addEventListener(e, (ev) => { ev.preventDefault(); drop.classList.remove("over"); }));
@@ -69,7 +107,8 @@ function initForm() {
   }));
   $("#newForm").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const files = state.files;
+    const byIdea = state.mode === "idea";
+    const files = byIdea ? ideas() : state.files;
     if (!files.length) return;
     const batch = files.length > 1 ? `batch-${Date.now().toString(36)}` : "";
     $("#go").disabled = true;
@@ -78,8 +117,14 @@ function initForm() {
       for (const f of files) {
         $("#go").textContent = files.length > 1 ? `Sending ${made + 1} of ${files.length}…` : "Sending…";
         const fd = new FormData();
-        fd.append("image", f, f.name);
-        fd.append("name", files.length > 1 ? f.name.replace(/\.[^.]+$/, "") : ($("#name").value || $("#name").placeholder));
+        if (byIdea) {
+          fd.append("idea", f);
+          fd.append("name", files.length > 1 ? "" : $("#name").value.trim());
+          fd.append("gate_picture", $("#gatePicture").checked ? "1" : "0");
+        } else {
+          fd.append("image", f, f.name);
+          fd.append("name", files.length > 1 ? f.name.replace(/\.[^.]+$/, "") : ($("#name").value || $("#name").placeholder));
+        }
         fd.append("height_mm", $("#height").value);
         fd.append("colours", $("#colours .on").textContent);
         fd.append("colour_quality", $("#quality .on").dataset.v);
@@ -90,7 +135,7 @@ function initForm() {
         fd.append("ink_cleanup", $("#inkClean").checked ? "1" : "0");
         fd.append("batch", batch);
         const r = await fetch("/api/jobs", { method: "POST", body: fd });
-        if (!r.ok) throw new Error(`${f.name}: ${await r.text()}`);
+        if (!r.ok) throw new Error(`${byIdea ? f.slice(0, 40) : f.name}: ${await r.text()}`);
         const job = await r.json();
         state.jobs[job.id] = job;
         first = first || job.id;
@@ -103,8 +148,7 @@ function initForm() {
       toast((made ? `Queued ${made}, then stopped. ` : "Could not start: ") + err.message);
       if (first) select(first);
     } finally {
-      $("#go").textContent = files.length > 1 ? `Make ${files.length} prints` : "Make it";
-      $("#go").disabled = !state.files.length;
+      updateGo();
     }
   });
 }
@@ -120,7 +164,7 @@ function renderList() {
   }
   list.innerHTML = jobs.map((j) => `
     <div class="item ${j.id === state.sel ? "sel" : ""}" data-id="${j.id}">
-      <img src="${fileUrl(j, j.input)}" alt="" loading="lazy">
+      <img src="${thumbOf(j)}" alt="" loading="lazy">
       <div style="min-width:0">
         <div class="t">${escapeHtml(j.name)}</div>
         <div class="s"><span class="dot ${j.status}"></span>${statusText[j.status] || j.status} · ${fmtDate(j.created)}</div>
@@ -158,7 +202,7 @@ function render() {
   $("#job").hidden = !job;
   if (!job) return;
 
-  $("#jobThumb").src = fileUrl(job, job.input);
+  $("#jobThumb").src = thumbOf(job);
   $("#jobName").textContent = job.name;
   const chip = $("#jobStatus");
   chip.className = `chip ${job.status}`;
@@ -166,7 +210,7 @@ function render() {
   const p = job.params || {};
   $("#jobMeta").textContent = [`${p.height_mm} mm`, `${p.colours} colours`, p.colour_quality === "best" ? "best colour" : "fast colour",
     p.shape_model === "pixal3d" ? "Pixal3D" : "TRELLIS.2", `seed ${p.seed}`, fmtDate(job.created),
-    ...(p.ink_cleanup ? ["outlines cleaned"] : []), ...(p.batch ? ["batch"] : [])].join(" · ");
+    ...(p.ink_cleanup ? ["outlines cleaned"] : []), ...(p.idea ? ["from a description"] : []), ...(job.side_view ? ["shape rescued with a side view"] : []), ...(p.batch ? ["batch"] : [])].join(" · ");
   const pct = Math.round((job.progress || 0) * 100);
   const bar = $("#jobBar");
   bar.style.width = `${pct}%`;
@@ -176,8 +220,10 @@ function render() {
   $("#jobEta").textContent = job.status === "running"
     ? `${fmtDur(elapsed)} elapsed${job.eta_seconds != null ? ` · about ${fmtDur(job.eta_seconds)} left` : ""}`
     : job.status === "paused" ? "paused at a checkpoint"
+    : job.status === "imagining" ? ((job.stages.picture || {}).step || "making the picture")
     : job.finished && job.started ? `took ${fmtDur(elapsed)}` : job.status === "queued" ? "waiting for the GPU" : "";
   $("#cancelBtn").hidden = !ACTIVE.has(job.status) || job.status === "paused";
+  renderIdea(job);
   $("#removeBtn").hidden = ACTIVE.has(job.status);
 
   renderGate(job);
@@ -192,7 +238,16 @@ function render() {
   err.innerHTML = !job.error ? "" : job.can_retry_print
     ? `<div>The model and its colours are made, but the print file failed Bambu's slice check.${escapeHtml(why)}</div>
        <button id="retryPrint" class="primary" ${job.recolouring ? "disabled" : ""}>${job.recolouring ? "Making the print file…" : "Retry the print file"}</button>`
+    : job.can_rerun_print
+    ? `<div>${escapeHtml(`Stopped in the last step: ${job.error}`)}</div>
+       <div>Everything before it is made; running just the print step again takes about 3 minutes.</div>
+       <button id="rerunPrint" class="primary">Run the print step again</button>`
     : escapeHtml(`Stopped: ${job.error}`);
+  const rr = $("#rerunPrint");
+  if (rr) rr.addEventListener("click", async () => {
+    rr.disabled = true; rr.textContent = "Starting…";
+    try { await post(`/api/jobs/${job.id}/rerun-print`); } catch (e) { toast(e.message); rr.disabled = false; rr.textContent = "Run the print step again"; }
+  });
   const rp = $("#retryPrint");
   if (rp) rp.addEventListener("click", async () => {
     rp.disabled = true; rp.textContent = "Making the print file…";
@@ -215,7 +270,10 @@ function slabText(job) {
   if (!c || c.level === "ok") return null;
   const pct = Math.round(c.depth * 100);
   const pixal = (job.params || {}).shape_model === "pixal3d";
-  const fix = pixal ? "Try another for a new seed." : "Try another for a new seed, or start again with Pixal3D, which handles flat cartoons better.";
+  const fix = pixal ? "Try another for a new seed."
+    : job.side_view ? "This already used a side view; try another for a new seed, or start again with Pixal3D."
+    : state.sideView ? "Try with a side view: FLUX draws the figure from the side and the shape is built from both (best fix for flat cartoons)."
+    : "Try another for a new seed, or start again with Pixal3D, which handles flat cartoons better.";
   return c.level === "flat"
     ? { cls: "flat", text: `This shape looks like a flat slab: it is only ${pct}% as deep as it is wide, so it would print like a cardboard cut-out. ${fix}` }
     : { cls: "", text: `This shape is shallow: ${pct}% as deep as it is wide. Turn it sideways to check. ${fix}` };
@@ -232,6 +290,10 @@ function renderGate(job) {
   const slab = job.gate === "shape" ? slabText(job) : null;
   $("#gateWarn").hidden = !slab;
   if (slab) { $("#gateWarn").className = `gateWarn ${slab.cls}`; $("#gateWarn").textContent = slab.text; }
+  $("#gateSide").hidden = !(job.gate === "shape" && slab && state.sideView && (job.params || {}).shape_model !== "pixal3d");
+  $("#gateGo").textContent = job.gate === "picture" ? "Use this picture" : "Looks good, continue";
+  $("#gateRetry").textContent = job.gate === "picture" ? "Draw 4 more" : "Try another";
+  if (!model) { ["#gateGo", "#gateRetry", "#gateStop"].forEach((s) => ($(s).disabled = false)); return; }
   const key = `${job.id}:${job.gate}:${job.tries || 1}`;
   if (state.gateShown !== key) {            // first time at this checkpoint: show its model
     state.gateShown = key;
@@ -242,7 +304,7 @@ function renderGate(job) {
     setTab("model");
   }
   if (!(job.models || {})[model]) $("#modelEmpty").textContent = "Preparing the 3D preview…";
-  ["#gateGo", "#gateRetry", "#gateStop"].forEach((s) => ($(s).disabled = false));
+  ["#gateGo", "#gateRetry", "#gateStop", "#gateSide"].forEach((s) => ($(s).disabled = false));
 }
 
 function renderStages(job) {
@@ -279,7 +341,7 @@ function renderLive(job) {
     const st = job.current_stage ? job.stages[job.current_stage] : null;
     live.innerHTML = `<div class="wait"><div class="spinner"></div><div>${st ? escapeHtml(st.description) : "Getting ready"}…</div></div>`;
   } else {
-    live.innerHTML = `<img src="${fileUrl(job, job.input)}" alt=""><span class="cap">Your picture</span>`;
+    live.innerHTML = `<img src="${thumbOf(job)}" alt=""><span class="cap">${job.imagine ? "The picture" : "Your picture"}</span>`;
   }
 }
 
@@ -401,6 +463,57 @@ function renderRecolour(job) {
 }
 
 // ---------------------------------------------------------------- actions
+async function postJson(url, body) {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+
+// ---------------------------------------------------------------- made from a description
+function bestOf(job) {
+  const c = job.imagine.candidates;
+  return c.length ? c.reduce((b, x, i) => (x.score > c[b].score ? i : b), 0) : 0;
+}
+function pickOf(job) {
+  const p = state.pick[job.id];
+  return p != null && p < job.imagine.candidates.length ? p : bestOf(job);
+}
+function renderIdea(job) {
+  const card = $("#ideaCard");
+  const im = job.imagine;
+  card.hidden = !im;
+  if (!im) return;
+  const choosing = job.status === "paused" && job.gate === "picture";
+  const p = job.params || {};
+  $("#ideaMeta").textContent = [`“${p.idea}”`, p.picture_model === "flux3" ? "FLUX 3 Image Klein" : "FLUX.2 Klein 9B",
+    im.candidates.length ? `${im.candidates.length} pictures` : ""].filter(Boolean).join(" · ");
+  const sel = choosing ? pickOf(job) : im.chosen;
+  const key = JSON.stringify([job.id, im.candidates.length, sel, im.chosen, choosing]);
+  if (state._ideaKey !== key) {
+    state._ideaKey = key;
+    $("#pickGrid").innerHTML = im.candidates.map((c, i) => {
+      const ch = c.check || {};
+      const why = c.pixels && c.pixels.cropped ? "cut off at the edge" : ch.problem || "";
+      return `<button type="button" class="pick ${i === sel ? (choosing ? "sel" : "chosen") : ""}" data-i="${i}" title="${escapeHtml(why)}">
+        <img src="${fileUrl(job, c.file)}" alt="" loading="lazy">
+        ${why && c.score < 20 ? `<span class="why">${escapeHtml(why)}</span>` : ""}
+        <span class="sc ${c.score < 12 ? "bad" : ""}">${i === im.chosen ? "used · " : ""}score ${Math.round(c.score)}</span></button>`;
+    }).join("") || `<div class="muted">${escapeHtml((job.stages.picture || {}).step || "Waiting for the GPU")}…</div>`;
+    $$("#pickGrid .pick").forEach((b) => b.addEventListener("click", () => {
+      const i = +b.dataset.i;
+      if (job.status === "paused" && job.gate === "picture") { state.pick[job.id] = i; renderIdea(job); }
+      else { $("#lightbox img").src = fileUrl(job, im.candidates[i].file); $("#lightbox .lbCap").textContent = `Picture ${i + 1}`; $("#lightbox").hidden = false; }
+    }));
+  }
+  const ta = $("#promptText");
+  if (document.activeElement !== ta && ta.dataset.job !== `${job.id}:${im.prompt}`) {
+    ta.value = im.prompt || "";
+    ta.dataset.job = `${job.id}:${im.prompt}`;
+  }
+  ta.readOnly = !choosing;
+  $(".promptActions").hidden = !choosing;
+}
+
 async function post(url, method = "POST") {
   const r = await fetch(url, { method });
   if (!r.ok) throw new Error(await r.text());
@@ -418,13 +531,29 @@ function initActions() {
     try { await post(`/api/jobs/${state.sel}`, "DELETE"); delete state.jobs[state.sel]; state.sel = null; render(); } catch (e) { toast(e.message); }
   });
   const gateAction = (sel, path, msg) => $(sel).addEventListener("click", async () => {
-    ["#gateGo", "#gateRetry", "#gateStop"].forEach((s) => ($(s).disabled = true));
-    try { await post(`/api/jobs/${state.sel}/${path}`); toast(msg); state.autoTab = true; state._userPicked = false; }
-    catch (e) { toast(e.message); ["#gateGo", "#gateRetry", "#gateStop"].forEach((s) => ($(s).disabled = false)); }
+    ["#gateGo", "#gateRetry", "#gateStop", "#gateSide"].forEach((s) => ($(s).disabled = true));
+    const job = state.jobs[state.sel];
+    const picking = job && job.gate === "picture" && path === "continue";
+    try {
+      await postJson(`/api/jobs/${state.sel}/${path}`, picking ? { pick: pickOf(job) } : {});
+      toast(job && job.gate === "picture" ? (path === "continue" ? "Building the 3D model from this picture…"
+        : path === "retry" ? "Drawing 4 more pictures…" : msg) : msg);
+      state.autoTab = true; state._userPicked = false;
+    }
+    catch (e) { toast(e.message); ["#gateGo", "#gateRetry", "#gateStop", "#gateSide"].forEach((s) => ($(s).disabled = false)); }
   });
   gateAction("#gateGo", "continue", "Continuing…");
   gateAction("#gateRetry", "retry", "Trying again with a new seed…");
   gateAction("#gateStop", "cancel", "Stopped.");
+  gateAction("#gateSide", "side-view", "Drawing a side view, then building the shape from both views…");
+  $("#promptRedraw").addEventListener("click", async () => {
+    try { await postJson(`/api/jobs/${state.sel}/retry`, { prompt: $("#promptText").value }); toast("Drawing 4 pictures with your prompt…"); }
+    catch (e) { toast(e.message); }
+  });
+  $("#promptRewrite").addEventListener("click", async () => {
+    try { await postJson(`/api/jobs/${state.sel}/retry`, { rewrite: true }); toast("Writing a new prompt and drawing 4 pictures…"); }
+    catch (e) { toast(e.message); }
+  });
   $("#bambuBtn").addEventListener("click", async () => {
     try { await post(`/api/jobs/${state.sel}/open-bambu`); toast("Opening Bambu Studio…"); } catch (e) { toast(e.message); }
   });
@@ -517,6 +646,10 @@ async function pollStatus() {
     const s = await (await fetch("/api/status")).json();
     setEngine(s.engine);
     $(".splitBox").hidden = !s.split_installed;     // optional feature: only once installed
+    state.sideView = !!s.side_view;
+    const im = s.imagine || {};
+    $("#source").hidden = !im.available;             // describe-it needs the LLM and a picture model
+    if (im.model) $("#ideaModel").textContent = im.model;
     if (s.gpu) $("#gpuPill span").textContent = `GPU ${s.gpu.util}% · ${(s.gpu.mem_used / 1024).toFixed(1)}/${(s.gpu.mem_total / 1024).toFixed(0)} GB`;
   } catch { /* studio restarting */ }
 }

@@ -37,11 +37,21 @@ the dragon is a hand-painted picture. Flat colours print much faster than painte
 ## Features
 
 - **Picture → print in one click**, about 15–20 minutes on an RTX-class 24 GB laptop GPU.
+- **Or just describe it** (optional install, see below): type "Abraham Lincoln" or "a grumpy wizard cat" and
+  a local AI writes a printable figurine prompt, FLUX draws 4 pictures, the AI checks them and the best one
+  goes on to the print. One idea per line makes an overnight batch.
 - **Live progress**: nine stages with their own progress and timings, an overall ETA, progress shots
   (cut-out, UltraTex's painted views) and a 3D viewer that adds each model as it is made.
 - **Checkpoints**: optional stops after the *shape* (~3 min) and the *detail* (~7 min). Continue,
   *try another* (re-run just that step with a new seed), or stop — before the long painting step.
   The shape checkpoint warns when the shape came out as a flat slab (a cardboard cut-out).
+- **Flat-slab rescue**: when a flat cartoon gives a cardboard cut-out, FLUX draws a side view of it and
+  TRELLIS.2 builds the shape again from both views — by itself in unattended runs, or with *Try with a side
+  view* at the shape checkpoint (in a test, a slab of depth 0.10 came back at 0.46; shapes that were already
+  fine don't change much, so it is only used for slabs). Needs a FLUX model (see *Describe it*).
+- **Unattended runs recover**: a job whose work is lost with an engine restart runs that step again, a print
+  step that runs out of RAM is retried with the models unloaded, and pictures being made carry on after a
+  studio restart.
 - **Batch**: pick several pictures at once and each becomes its own print, queued back to back —
   untick the checkpoints and leave it running overnight.
 - **Choose the filament colours** of a finished print: change, drop or add colours and the print
@@ -133,6 +143,38 @@ The studio (`studio/`) is a small aiohttp server that runs ComfyUI hidden in the
 drives the workflow through its API; the browser gets live state over Server-Sent Events. The
 print step is a ComfyUI node in `comfyui_nodes/Hi3D-ColourPrint/`.
 
+## Describe it: no picture needed
+
+With **Describe it** (next to *Picture* in New print) you type an idea instead of dropping a picture:
+
+1. **Prompt.** A local LLM, Qwen3.8-27B run by [llama.cpp](https://github.com/ggml-org/llama.cpp) (Qwen3.5-9B on
+   cards under 20 GB), turns the idea into the slots of the [printable-figurine template](docs/PROMPTS.md): subject,
+   stubby body, pose and props, and exactly as many colours as you have filaments, each a different hue. The
+   code fills those slots into the fixed template, so the rules that make a picture printable (whole figure,
+   flat base, chunky parts, flat colours, soft light) are always there. It takes about 7 seconds (3 with the 9B).
+2. **Pictures.** FLUX 3 Image Klein draws 4 candidates (FLUX.2 Klein 9B, already installed for painting,
+   if FLUX 3 isn't).
+3. **Check.** The same LLM looks at each picture and checks it: one figurine, whole figure in frame, on its
+   base, no thin parts or capes, plain backdrop, flat colours, matches the idea. Pixel checks catch a figure
+   cut off at the edge. If none passes, it draws 4 more.
+4. **Pick.** With the *Picture* checkpoint ticked you choose, draw more, or edit the prompt and redraw;
+   unticked, the best-scoring picture is used and the normal run continues.
+
+The LLM only runs while a picture is being made; it is stopped before the 3D work, so the requirements
+above don't change. Install it with:
+
+```bash
+bash setup/install_imagine.sh
+```
+
+That downloads llama.cpp's official CUDA build and the LLM (about 18 GB, or 8.5 GB for the 9B, into `llm/`). FLUX 3 Image
+Klein is gated: log in at Hugging Face, accept its licence on the
+[model page](https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy), create a Read token and run
+`ComfyUI_py312\python_embeded\python.exe -c "from huggingface_hub import login; login()"` (paste the token)
+before the script, or run the script again later. FLUX 3
+Image Klein uses the FLUX Kommunity License: free for non-commercial use and for businesses under
+US$5M revenue.
+
 ## Experimental: split into pieces
 
 Finished prints have a **Split into pieces** section. It finds the model's parts with Tencent's
@@ -170,6 +212,7 @@ The code in this repository is MIT-licensed. Hi3D Print Studio downloads and run
 - **PixelArtistry** workflows and installers (MIT) — the Hi3D chain, remesh settings and pack setup this builds on.
 - **MostAadTech**: WTiVo, LODTailor, Bake Forger, Fast Merge, Memory Cleaner and the low-VRAM **UltraTex** nodes.
 - **UltraTex** (SIGGRAPH Asia 2026) on **FLUX.2 Klein base 9B** by Black Forest Labs — **FLUX Non-Commercial License v2.1**: the painting step is for non-commercial use.
+- **FLUX 3 Image Klein** by Black Forest Labs (FLUX Kommunity License), **Qwen3.8-27B / Qwen3.5-9B** by Alibaba Qwen (Apache-2.0, GGUF by Unsloth) and **llama.cpp** (MIT) — only with the optional *Describe it* install.
 - **TRELLIS.2** and **MoGe** by Microsoft, **Pixal3D** by Tsinghua University and Tencent ARC, **DINOv2/v3** by Meta, **CLIP** by OpenAI, **BiRefNet** — Comfy-Org repackagings.
 - **VisualBruno**'s ComfyUI-Trellis2 (CuMesh), **ComfyUI**, **Bambu Studio** (CLI for project building and the slice check).
 

@@ -8,7 +8,8 @@ STAGES = [
     # typical seconds measured on the dragon (RTX PRO 5000 laptop, 2026-11-23)
     ("cutout", "Cut-out", "Removing the background", {122, 192, 193, 248, 302, 303, 312}, 15),
     ("shape", "Shape", "TRELLIS.2 builds the 3D shape", {3, 4, 15, 18, 23, 40, 55, 56, 87, 91, 92, 94, 108, 117, 119, 125, 126,
-                                                         199, 242, 246, 247, 279, 298, 299, 314, 315, 316, 318, 319, 408, 902}, 100),
+                                                         199, 242, 246, 247, 279, 298, 299, 314, 315, 316, 318, 319, 408, 902,
+                                                         910, 911, 912, 913, 914, 915, 916}, 100),
     ("prep", "Clean-up", "Remeshing for Hi3D", {389, 390, 391, 392, 393, 394, 395, 396, 397}, 150),
     ("hi3d512", "Hi3D 512", "First detail pass", {398, 399, 400}, 35),
     ("hi3d1024", "Hi3D 1024", "Fine detail pass", {401, 402, 403, 407}, 155),
@@ -49,4 +50,5 @@ SHOT_LABELS = {
     "371": "Painting setup: depth",
     "373": "Painting setup: mask",
     "906": "Outlines cleaned (experimental)",
+    "916": "Side view (drawn by FLUX to rescue a flat shape)",
 }

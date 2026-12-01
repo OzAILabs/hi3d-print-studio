@@ -4,6 +4,10 @@ Hi3D Print Studio builds the 3D model from **one picture**, so the picture decid
 A flat 2D cartoon (black outlines, flat fills, thin limbs) gives the shape model nothing to read
 depth from. A photo-like render of something that already looks like a **physical figurine** works.
 
+Don't want to write prompts at all? With the optional **Describe it** install (see the README) the studio
+does this for you: you type an idea like "Abraham Lincoln", a local LLM fills in the slots of the template
+below, FLUX draws four pictures and the best one goes on to the print.
+
 Use any image generator (ChatGPT, Gemini, Midjourney, FLUX, Qwen-Image...). The prompt below is
 built from blocks: some keep the picture printable and should stay as they are, the rest are
 slots you replace with your own idea.
