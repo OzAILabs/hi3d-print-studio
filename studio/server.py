@@ -991,7 +991,8 @@ async def run_imagine(app, job):
                 await set_picture_stage(job, fraction=0.08, note="writing the prompt")
                 slots = await imagine.write_slots(session, im["idea"], int(s["colours"]), s["seed"] + 101 * job.get("tries", 1),
                                                   has_refs=bool(s.get("refs")), style=s.get("style", "figurine"),
-                                                  base=s.get("base", True))
+                                                  base=s.get("base", True),
+                                                  ref_paths=[jdir / ref for ref in s.get("refs") or []])
                 im["slots"] = slots
                 im["prompt"] = imagine.assemble(slots, int(s["colours"]), s.get("style", "figurine"), s.get("base", True))
                 im.pop("edited", None)
@@ -1021,7 +1022,7 @@ async def run_imagine(app, job):
                     if refs:
                         graph = imagine.edit_graph(prompt, im["ref_names"], seed + k, prefix, s.get("picture_model"),
                                                    count=1, size_from_ref=False, cutout=s.get("ref_cutout", True),
-                                                   ref_megapixels=0.35)
+                                                   ref_megapixels=max(0.35, 1.0 / len(refs)))   # ~1 MP of references in all
                     else:
                         graph = imagine.picture_graph(prompt, seed + k, 1, prefix, s.get("picture_model"))
                     outputs = await imagine.run_graph(session, graph, CLIENT_ID,

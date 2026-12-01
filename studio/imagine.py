@@ -102,8 +102,11 @@ Rules for a printable figure:
 
 def slot_request(idea, n, has_refs=False, style="figurine", base=True):
     head = f"STYLE: {style}\nBASE: {'yes' if base else 'no'}\n"
-    refs = ("\nPhotos of the subject are given to the picture model, so the face comes from them: leave \"likeness\" "
-            "empty, and give no hat, glasses or accessory unless it is part of the subject's best-known look."
+    refs = ("\nThe attached photos show the real subject, and the picture model gets them too, so the face comes "
+            "from them: leave \"likeness\" empty. Describe \"appearance\" from the photos, not from memory: the skin "
+            "tone, the hair colour and style, any facial hair (or none) and the clothes exactly as they look in the "
+            "photos, and choose the colours from that. Give no hat, glasses or accessory the photos don't show "
+            "unless it is part of the subject's best-known look."
             if has_refs else "")
     return f"{head}N = {n}\nIdea: {idea.strip()}{refs}\n\nReply with the JSON object only, with exactly {n} colours."
 
@@ -454,15 +457,19 @@ def colour_problem(slots):
     return ""
 
 
-async def write_slots(session, idea, n, seed, tries=4, has_refs=False, style="figurine", base=True):
-    """The LLM's slots for an idea, checked; a few attempts with new seeds if one is unusable."""
+async def write_slots(session, idea, n, seed, tries=4, has_refs=False, style="figurine", base=True, ref_paths=()):
+    """The LLM's slots for an idea, checked; a few attempts with new seeds if one is unusable.
+    With reference photos the LLM sees them, so colours (hair!) come from the photos, not its memory."""
     await llm.ensure(session)
+    has_refs = has_refs or bool(ref_paths)
+    photos = [{"type": "image_url", "image_url": {"url": _data_url(p, 640)}} for p in ref_paths]
     why = ""
     for i in range(tries):
         request = slot_request(idea, n, has_refs, style, base)
         if why:                                  # tell it what was wrong with the last answer
             request += f"\n\nYour previous answer could not be used: {why}. Fix that."
-        text = await llm.chat(session, SLOT_SYSTEM, request, seed + i)
+        content = photos + [{"type": "text", "text": request}] if photos else request
+        text = await llm.chat(session, SLOT_SYSTEM, content, seed + i)
         try:
             slots = parse_slots(text, n)
         except (ValueError, json.JSONDecodeError) as e:
@@ -473,9 +480,10 @@ async def write_slots(session, idea, n, seed, tries=4, has_refs=False, style="fi
             slots["attempts"] = i + 1
             name = idea.strip().rstrip(".")
             if has_refs:
-                # The photos carry the face. The LLM's memory of facial hair is unreliable (it gave
-                # Churchill a beard), so it doesn't get to paint any: a real beard comes from the photo.
-                slots["likeness"] = ""
+                slots["likeness"] = ""                     # the photos carry the face
+            if has_refs and not photos:
+                # The LLM's memory of facial hair is unreliable (it gave Churchill a beard), so
+                # without seeing the photos it doesn't get to paint any.
                 for c in slots["colours"]:
                     where = re.sub(r"\b(beards?|moustaches?|mustaches?|stubble|goatees?|whiskers|sideburns)\b", "",
                                    c["where"], flags=re.I)
