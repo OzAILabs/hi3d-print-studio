@@ -1,7 +1,7 @@
 // Hi3D Print Studio front end: live job state over Server-Sent Events, no framework.
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
-const state = { jobs: {}, sel: null, tab: "live", model: null, autoTab: true, files: [], mode: "picture", pick: {} };
+const state = { jobs: {}, sel: null, tab: "live", model: null, autoTab: true, files: [], mode: "picture", pick: {}, refs: [] };
 
 const STAGE_ICONS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
 const ACTIVE = new Set(["imagining", "waiting", "submitting", "queued", "running", "paused"]);
@@ -95,6 +95,15 @@ function initForm() {
     updateGo();
   });
   $("#idea").addEventListener("input", updateGo);
+  const setRefs = (list) => {
+    state.refs = [...(list || [])].filter((f) => f.type.startsWith("image/")).slice(0, 3);
+    $("#refThumbs").innerHTML = state.refs.map((f) => `<img src="${URL.createObjectURL(f)}" alt="">`).join("");
+    $("#refCutWrap").hidden = !state.refs.length;
+  };
+  $("#refFiles").addEventListener("change", () => setRefs($("#refFiles").files));
+  ["dragenter", "dragover"].forEach((e) => $("#refDrop").addEventListener(e, (ev) => { ev.preventDefault(); $("#refDrop").classList.add("over"); }));
+  ["dragleave", "drop"].forEach((e) => $("#refDrop").addEventListener(e, (ev) => { ev.preventDefault(); $("#refDrop").classList.remove("over"); }));
+  $("#refDrop").addEventListener("drop", (ev) => setRefs(ev.dataTransfer.files));
   ["#gateShape", "#gateDetail", "#gatePicture"].forEach((s) => $(s).addEventListener("change", updateBatchNote));
   file.addEventListener("change", () => setFiles(file.files));
   ["dragenter", "dragover"].forEach((e) => drop.addEventListener(e, (ev) => { ev.preventDefault(); drop.classList.add("over"); }));
@@ -121,6 +130,8 @@ function initForm() {
           fd.append("idea", f);
           fd.append("name", files.length > 1 ? "" : $("#name").value.trim());
           fd.append("gate_picture", $("#gatePicture").checked ? "1" : "0");
+          state.refs.forEach((r) => fd.append("ref", r, r.name));
+          fd.append("ref_cutout", $("#refCut").checked ? "1" : "0");
         } else {
           fd.append("image", f, f.name);
           fd.append("name", files.length > 1 ? f.name.replace(/\.[^.]+$/, "") : ($("#name").value || $("#name").placeholder));
@@ -486,7 +497,10 @@ function renderIdea(job) {
   const choosing = job.status === "paused" && job.gate === "picture";
   const p = job.params || {};
   $("#ideaMeta").textContent = [`“${p.idea}”`, p.picture_model === "flux3" ? "FLUX 3 Image Klein" : "FLUX.2 Klein 9B",
+    (p.refs || []).length ? `${p.refs.length} reference photo${p.refs.length > 1 ? "s" : ""}${p.ref_cutout === false ? "" : " (cut out)"}` : "",
     im.candidates.length ? `${im.candidates.length} pictures` : ""].filter(Boolean).join(" · ");
+  $("#ideaRefs").innerHTML = (p.refs || []).map((r) => `<img src="${fileUrl(job, r)}" alt="" title="Reference photo">`).join("");
+  $("#ideaRefs").hidden = !(p.refs || []).length;
   const sel = choosing ? pickOf(job) : im.chosen;
   const key = JSON.stringify([job.id, im.candidates.length, sel, im.chosen, choosing]);
   if (state._ideaKey !== key) {

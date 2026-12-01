@@ -100,8 +100,11 @@ Rules for a printable figure:
 """
 
 
-def slot_request(idea, n):
-    return f"N = {n}\nIdea: {idea.strip()}\n\nReply with the JSON object only, with exactly {n} colours."
+def slot_request(idea, n, has_refs=False):
+    refs = ("\nPhotos of the subject are given to the picture model, so the face comes from them: leave \"likeness\" "
+            "empty, and give no hat, glasses or accessory unless it is part of the subject's best-known look."
+            if has_refs else "")
+    return f"N = {n}\nIdea: {idea.strip()}{refs}\n\nReply with the JSON object only, with exactly {n} colours."
 
 
 def parse_slots(text, n):
@@ -234,20 +237,51 @@ SIDE_VIEW_PROMPT = ("Show this exact same figure turned 90 degrees so we see its
                     "visible and centered.")
 
 
-def edit_graph(prompt, ref_image_names, seed, prefix, model=None, count=1, width=1024, height=1024):
-    """Multi-reference edit: a new picture guided by reference pictures (<ref_image_0>, ...)."""
+def edit_graph(prompt, ref_image_names, seed, prefix, model=None, count=1, width=1024, height=1024,
+               size_from_ref=True, cutout=False):
+    """Multi-reference edit: a new picture guided by reference pictures (<ref_image_0>, ...).
+
+    size_from_ref: the new picture takes the first reference's size (a side view of a picture);
+    otherwise ``count`` square pictures (figurines guided by reference photos).
+    cutout: first cut each reference out of its background (BiRefNet) onto a plain light grey,
+    so the photo's scenery and lighting don't leak into the figurine."""
     model = model or image_model()
     g = picture_graph(prompt, seed, count, prefix, model, width, height)
     refs = {}
+    if cutout:
+        g["rb"] = {"class_type": "LoadBackgroundRemovalModel", "inputs": {"bg_removal_name": "birefnet.safetensors"}}
     for i, name in enumerate(ref_image_names):
         g[f"r{i}"] = {"class_type": "LoadImage", "inputs": {"image": name}}
         refs[f"images.image{i}"] = [f"r{i}", 0]
+        if cutout:
+            g[f"rm{i}"] = {"class_type": "RemoveBackground", "inputs": {"bg_removal_model": ["rb", 0], "image": [f"r{i}", 0]}}
+            g[f"rc{i}"] = {"class_type": "ImageCropToMask", "inputs": {
+                "width": 1024, "height": 1024, "pad_factor": 1.15, "grow_mask": 0, "background": "#D0D0D0",
+                "images": [f"r{i}", 0], "masks": [f"rm{i}", 0]}}
+            g[f"rp{i}"] = {"class_type": "PreviewImage", "inputs": {"images": [f"rc{i}", 0]}}
+            refs[f"images.image{i}"] = [f"rc{i}", 0]
     g["5"] = {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["4", 0]}}
     g["10"] = {"class_type": "ReferenceMultiLatent", "inputs": {"positive": ["4", 0], "negative": ["5", 0],
                                                                 "vae": ["3", 0], "resolution": "resize",
                                                                 "resolution.megapixels": 1.0, **refs}}
-    g["7"]["inputs"].update(positive=["10", 0], negative=["10", 1], latent_image=["10", 2])
+    g["7"]["inputs"].update(positive=["10", 0], negative=["10", 1])
+    if size_from_ref:
+        g["7"]["inputs"]["latent_image"] = ["10", 2]
     return g
+
+
+def ref_sentence(n, model=None):
+    """Tells the picture model who the reference photos show (FLUX 3 addresses them as <ref_image_N>)."""
+    if (model or image_model()) == "flux3":
+        tags = ", ".join(f"<ref_image_{i}>" for i in range(n))
+        where = f"the reference picture{'s' if n > 1 else ''} {tags}"
+    else:
+        where = f"the reference picture{'s' if n > 1 else ''}"
+    return (f"The figurine portrays exactly the subject shown in {where}: keep their recognisable face shape, "
+            "hairline, hair and features, turned into a friendly caricature. Where the reference face is "
+            "clean-shaven, the figurine's chin, jaw and cheeks are smooth and painted in exactly the same skin "
+            "colour as the rest of the face. Use the reference only for who it is, not for its colours, "
+            "background, lighting, camera or pose. ")
 
 
 CHECK_SYSTEM = """You are a strict inspector. A picture will be turned into a multi-colour 3D print of a small, chunky figurine, so anything thin breaks off and anything cut off is lost. Look carefully at the whole picture, then answer with ONE JSON object and nothing else:
@@ -397,12 +431,12 @@ def colour_problem(slots):
     return ""
 
 
-async def write_slots(session, idea, n, seed, tries=4):
+async def write_slots(session, idea, n, seed, tries=4, has_refs=False):
     """The LLM's slots for an idea, checked; a few attempts with new seeds if one is unusable."""
     await llm.ensure(session)
     why = ""
     for i in range(tries):
-        text = await llm.chat(session, SLOT_SYSTEM, slot_request(idea, n), seed + i)
+        text = await llm.chat(session, SLOT_SYSTEM, slot_request(idea, n, has_refs), seed + i)
         try:
             slots = parse_slots(text, n)
         except (ValueError, json.JSONDecodeError) as e:
@@ -412,19 +446,48 @@ async def write_slots(session, idea, n, seed, tries=4):
         if not why:
             slots["attempts"] = i + 1
             name = idea.strip().rstrip(".")
-            if slots.get("likeness") and len(name) <= 60 and name.lower() not in slots["subject"].lower():
+            if has_refs:
+                # The photos carry the face. The LLM's memory of facial hair is unreliable (it gave
+                # Churchill a beard), so it doesn't get to paint any: a real beard comes from the photo.
+                slots["likeness"] = ""
+                for c in slots["colours"]:
+                    where = re.sub(r"\b(beards?|moustaches?|mustaches?|stubble|goatees?|whiskers|sideburns)\b", "",
+                                   c["where"], flags=re.I)
+                    where = re.sub(r"\s*(,\s*|\band\b\s*)+(?=$)|^\s*(,\s*|\band\b\s*)+", "", where.strip(), flags=re.I)
+                    c["where"] = re.sub(r"\s*,\s*(,\s*)+|\band\s+and\b", ", ", where).strip(" ,") or "small details"
+            if (slots.get("likeness") or has_refs) and len(name) <= 60 and name.lower() not in slots["subject"].lower():
                 # a real person: FLUX knows the face by name, so the name must be in the prompt
                 slots["subject"] = f"{name}, {slots['subject']}"
             return slots
     raise RuntimeError(f"The LLM did not give usable figure details ({why})")
 
 
-async def check_picture(session, path, idea, seed):
-    """The LLM's printability check of one candidate picture."""
+def _data_url(path, size=None):
+    if size:
+        import io
+        from PIL import Image
+        im = Image.open(path).convert("RGB")
+        im.thumbnail((size, size))
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=88)
+        return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+    return "data:image/png;base64," + base64.b64encode(Path(path).read_bytes()).decode()
+
+
+async def check_picture(session, path, idea, seed, refs=()):
+    """The LLM's printability check of one candidate picture. With reference photos it sees them
+    first and judges the likeness against them instead of from memory."""
     await llm.ensure(session)
-    b64 = base64.b64encode(Path(path).read_bytes()).decode()
-    content = [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + b64}},
-               {"type": "text", "text": f"The idea was: {idea.strip()}\n\nCheck this picture. JSON only."}]
+    content = []
+    if refs:
+        content += [{"type": "image_url", "image_url": {"url": _data_url(r, 640)}} for r in refs]
+        text = (f"The idea was: {idea.strip()}\n\nThe first {len(refs)} picture{'s are reference photos' if len(refs) > 1 else ' is a reference photo'} "
+                "of the real subject. The LAST picture is the figurine to check. For matches_idea, judge how much the "
+                "figurine looks like the subject in the reference photo (face, hair, facial hair, glasses, typical "
+                "clothes), as a caricature toy. Check the last picture. JSON only.")
+    else:
+        text = f"The idea was: {idea.strip()}\n\nCheck this picture. JSON only."
+    content += [{"type": "image_url", "image_url": {"url": _data_url(path)}}, {"type": "text", "text": text}]
     return parse_check(await llm.chat(session, CHECK_SYSTEM, content, seed, temperature=0.2, max_tokens=400))
 
 

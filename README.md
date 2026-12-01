@@ -160,6 +160,14 @@ With **Describe it** (next to *Picture* in New print) you type an idea instead o
 4. **Pick.** With the *Picture* checkpoint ticked you choose, draw more, or edit the prompt and redraw;
    unticked, the best-scoring picture is used and the normal run continues.
 
+**Reference photos** (optional, up to 3) make it look like someone or something in particular: a person, your
+pet, a toy. FLUX 3 uses them for *who* it is while the template still decides the figurine look, and the
+checker then judges the likeness against the photo instead of from memory. *Remove the photos' background*
+(on by default) cuts the subject out first, so the photo's scenery and lighting don't leak in. A close-up of the
+face works much better than a full-length shot. In a test, Churchill from his name alone came out as a generic
+white-haired man with a moustache (likeness 2–4/10 by the checker); with his 1941 portrait as reference he was
+clearly himself (8–9/10). With photos, facial hair comes from the photo, not from the LLM's memory.
+
 The LLM only runs while a picture is being made; it is stopped before the 3D work, so the requirements
 above don't change. Install it with:
 

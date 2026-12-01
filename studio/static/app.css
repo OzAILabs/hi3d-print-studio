@@ -93,6 +93,17 @@ h2 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacin
   border: 1px solid var(--line2); border-radius: 10px; padding: 10px 12px; font: 13px/1.45 Inter, system-ui, sans-serif; }
 .ideaBox textarea:focus, .promptBox textarea:focus { outline: none; border-color: var(--accent); }
 .ideaHint { margin-top: 6px; font-size: 12px; color: var(--muted); line-height: 1.4; }
+.refDrop { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 8px 10px; border: 1px dashed var(--line2);
+  border-radius: 10px; cursor: pointer; }
+.refDrop:hover, .refDrop.over { border-color: var(--accent); background: rgba(124, 140, 255, 0.06); }
+.refText { font-size: 12px; line-height: 1.35; color: var(--muted); }
+.refText b { color: var(--text); font-weight: 600; }
+.refText em { font-style: normal; display: block; }
+.refThumbs { display: flex; gap: 4px; }
+.refThumbs img { width: 40px; height: 40px; object-fit: cover; border-radius: 6px; }
+.refCut { margin-top: 8px; }
+.refRow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.refRow img { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line2); }
 .ideaCard { display: flex; flex-direction: column; gap: 12px; }
 .ideaHead { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .ideaHead h2 { margin: 0; }

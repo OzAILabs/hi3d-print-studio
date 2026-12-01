@@ -148,6 +148,7 @@ async def reattach(app):
     async with session.get(COMFY_URL + "/queue") as r:
         q = await r.json()
     live = {item[1] for item in q.get("queue_running", []) + q.get("queue_pending", [])}
+    running_now = {item[1] for item in q.get("queue_running", [])}
     for job in list(jobs.values()):              # cut short while making a picture or a side view: carry on
         if job.get("status") == "imagining":
             log(f"resuming the picture for job {job['id']}")
@@ -165,6 +166,8 @@ async def reattach(app):
         pid = job.get("prompt_id")
         if pid and pid in live:
             by_prompt[pid] = job["id"]
+            if pid in running_now:                 # its start event was missed while the studio was down
+                job["status"] = "running"
             log(f"re-attached to running job {job['id']}")
             continue
         if await collect_finished(app, job):
@@ -664,7 +667,8 @@ async def rescue_with_side_view(app, job):
     try:
         await free_engine_models(app)
         prefix = f"studio/{job['id']}/side"
-        g = imagine.edit_graph(imagine.SIDE_VIEW_PROMPT, [job["image_name"]], job["params"]["seed"] + 31, prefix)
+        g = imagine.edit_graph(imagine.SIDE_VIEW_PROMPT, [job["image_name"]], job["params"]["seed"] + 31, prefix,
+                               size_from_ref=True)
         out = await imagine.run_graph(session, g, CLIENT_ID)
         img = imagine.images(out, "9")[0]
         data = (COMFY_OUT / img.get("subfolder", "") / img["filename"]).read_bytes()
@@ -932,7 +936,8 @@ async def run_imagine(app, job):
             if not im.get("prompt"):
                 im["state"] = "writing"
                 await set_picture_stage(job, fraction=0.08, note="writing the prompt")
-                slots = await imagine.write_slots(session, im["idea"], int(s["colours"]), s["seed"] + 101 * job.get("tries", 1))
+                slots = await imagine.write_slots(session, im["idea"], int(s["colours"]), s["seed"] + 101 * job.get("tries", 1),
+                                                  has_refs=bool(s.get("refs")))
                 im["slots"] = slots
                 im["prompt"] = imagine.assemble(slots, int(s["colours"]))
                 im.pop("edited", None)
@@ -948,8 +953,17 @@ async def run_imagine(app, job):
                 rnd = im["rounds"]
                 await set_picture_stage(job, fraction=0.15 + 0.3 * r, note=f"drawing {PICTURES} pictures")
                 seed = s["seed"] + 7919 * rnd
-                graph = imagine.picture_graph(im["prompt"], seed, PICTURES, f"studio/{job['id']}/picture_{rnd}",
-                                              s.get("picture_model"))
+                refs = s.get("refs") or []
+                if refs and not im.get("ref_names"):
+                    im["ref_names"] = [await upload_input(session, jdir / ref, f"{job['id']}_ref{i}") for i, ref in enumerate(refs)]
+                if refs:
+                    prompt = imagine.ref_sentence(len(refs), s.get("picture_model")) + im["prompt"]
+                    graph = imagine.edit_graph(prompt, im["ref_names"], seed, f"studio/{job['id']}/picture_{rnd}",
+                                               s.get("picture_model"), count=PICTURES, size_from_ref=False,
+                                               cutout=s.get("ref_cutout", True))
+                else:
+                    graph = imagine.picture_graph(im["prompt"], seed, PICTURES, f"studio/{job['id']}/picture_{rnd}",
+                                                  s.get("picture_model"))
                 outputs = await imagine.run_graph(session, graph, CLIENT_ID,
                                                   on_prompt_id=lambda pid: job.__setitem__("_imagine_pid", pid))
                 job.pop("_imagine_pid", None)
@@ -970,7 +984,8 @@ async def run_imagine(app, job):
                         return
                     path = jdir / c["file"]
                     try:
-                        c["check"] = await imagine.check_picture(session, path, im["idea"], seed + k)
+                        c["check"] = await imagine.check_picture(session, path, im["idea"], seed + k,
+                                                                 [jdir / ref for ref in s.get("refs") or []])
                     except Exception as e:
                         log(f"picture check failed: {e!r}")
                         c["check"] = None
@@ -1004,6 +1019,17 @@ async def run_imagine(app, job):
             await finish(app, job, ok=False)
     finally:
         imagine_lock.release()
+
+
+async def upload_input(session, path, stem):
+    """Put a file into the engine's input folder (studio/...) and return the name LoadImage uses."""
+    form = aiohttp.FormData()
+    form.add_field("image", Path(path).read_bytes(), filename=f"{stem}{Path(path).suffix or '.png'}")
+    form.add_field("subfolder", "studio")
+    form.add_field("overwrite", "true")
+    async with session.post(COMFY_URL + "/upload/image", data=form) as r:
+        up = await r.json()
+    return f"{up.get('subfolder', 'studio')}/{up['name']}"
 
 
 async def use_picture(app, job, i):
@@ -1052,11 +1078,13 @@ async def api_job(request):
 
 async def api_create(request):
     reader = await request.multipart()
-    params, image, filename = {}, None, "picture.png"
+    params, image, filename, refs = {}, None, "picture.png", []
     async for part in reader:
         if part.name == "image":
             filename = part.filename or filename
             image = await part.read()
+        elif part.name == "ref":
+            refs.append((part.filename or "ref.png", await part.read()))
         else:
             params[part.name] = (await part.text()).strip()
     idea = params.get("idea", "").strip()[:600]
@@ -1080,7 +1108,16 @@ async def api_create(request):
     if not image:
         clean["idea"] = idea
         clean["picture_model"] = imagine.image_model()
+        clean["ref_cutout"] = params.get("ref_cutout", "1") == "1"
     job, image_path = new_job(clean, image, "idea.png" if not image else filename)
+    if not image and refs:                     # reference photos of the subject (up to 3)
+        (job_dir(job["id"]) / "refs").mkdir(exist_ok=True)
+        names = []
+        for i, (fn, data) in enumerate(refs[:3]):
+            ext = Path(fn).suffix.lower() if Path(fn).suffix.lower() in (".png", ".jpg", ".jpeg", ".webp") else ".png"
+            (job_dir(job["id"]) / "refs" / f"ref_{i}{ext}").write_bytes(data)
+            names.append(f"refs/ref_{i}{ext}")
+        job["params"]["refs"] = names
     if not image and not clean["name"]:
         job["name"] = idea.splitlines()[0][:40]
     save_job(job)
