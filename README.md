@@ -2,11 +2,12 @@
 
 <img src="docs/logo/banner.png" alt="Hi3D Print Studio" width="800">
 
-**One picture in. A detailed, multi-colour 3D print out.**
+**A picture, or just a few words, in. A detailed, multi-colour 3D print out.**
 
-A local web app for Windows that turns a single image into a watertight, filament-coloured
-Bambu Studio project — shape, fine detail, painting, sealing, colour reduction and a slice
-check, with live previews and checkpoints so you never wait 30 minutes for a bad result.
+A local web app for Windows that turns a single image (or a typed idea like "Abraham Lincoln")
+into a watertight, filament-coloured Bambu Studio project — shape, fine detail, painting, sealing,
+colour reduction and a slice check, with live previews and checkpoints so you never wait 30
+minutes for a bad result.
 
 ![Hi3D Print Studio: picture, painted 3D model and the colours it prints with](docs/images/hero.jpg)
 
@@ -19,15 +20,17 @@ check, with live previews and checkpoints so you never wait 30 minutes for a bad
 | ![](docs/images/frog_input.jpg) | ![](docs/images/frog_painted.png) | ![](docs/images/frog_print.png) |
 | ![](docs/images/orc_input.jpg) | ![](docs/images/orc_painted.png) | ![](docs/images/orc_print.png) |
 | ![](docs/images/dragon_input.jpg) | ![](docs/images/dragon_painted.png) | ![](docs/images/dragon_print.png) |
+| ![](docs/images/lincoln_input.jpg) | ![](docs/images/lincoln_painted.png) | ![](docs/images/lincoln_print.png) |
 
-All three were made with the default settings: 100 mm tall, 4 colours, Bambu Lab A1 mini.
+All four were made with the default settings: 100 mm tall, 4 colours, Bambu Lab A1 mini. Lincoln's picture
+wasn't drawn by anyone: it came from typing "Abraham Lincoln" with one reference photo (see below).
 
-| | Frog Knight | Orc Warlord | Dragon |
-|---|---|---|---|
-| Picture → print file | 14.8 min | 18 min | ~25 min (both checkpoints) |
-| Print time (Bambu slice check) | 21.0 h | 24.3 h | 38.8 h |
-| Colour changes | 640 | 763 | 1,299 |
-| Filament (in the model) | 289 g (55 g) | 242 g (75 g) | 344 g (56 g) |
+| | Frog Knight | Orc Warlord | Dragon | Abraham Lincoln |
+|---|---|---|---|---|
+| Picture → print file | 14.8 min | 18 min | ~25 min (both checkpoints) | ~5 min for 4 pictures, then 55 min (an unusually slow seal) |
+| Print time (Bambu slice check) | 21.0 h | 24.3 h | 38.8 h | 15.8 h |
+| Colour changes | 640 | 763 | 1,299 | 484 |
+| Filament (in the model) | 289 g (55 g) | 242 g (75 g) | 344 g (56 g) | 200 g (39 g) |
 
 The frog and the orc were generated with the prompts in [docs/PROMPTS.md](docs/PROMPTS.md);
 the dragon is a hand-painted picture. Flat colours print much faster than painted shading.
@@ -36,15 +39,22 @@ the dragon is a hand-painted picture. Flat colours print much faster than painte
 
 ## Features
 
-- **Picture → print in one click**, about 15–20 minutes on an RTX-class 24 GB laptop GPU.
-- **Or just describe it** (optional install, see below): type "Abraham Lincoln" or "a grumpy wizard cat" and
-  a local AI writes a printable figurine prompt, FLUX draws 4 pictures, the AI checks them and the best one
-  goes on to the print. One idea per line makes an overnight batch.
-- **Live progress**: nine stages with their own progress and timings, an overall ETA, progress shots
-  (cut-out, UltraTex's painted views) and a 3D viewer that adds each model as it is made.
-- **Checkpoints**: optional stops after the *shape* (~3 min) and the *detail* (~7 min). Continue,
-  *try another* (re-run just that step with a new seed), or stop — before the long painting step.
-  The shape checkpoint warns when the shape came out as a flat slab (a cardboard cut-out).
+- **Picture → print in one click**, about 15–20 minutes on an RTX-class 24 GB laptop GPU. Drop a
+  picture, choose one, or paste it with **Ctrl+V**.
+- **Or just describe it** (optional install, [see below](#describe-it-no-picture-needed)): type
+  "Abraham Lincoln" or "a grumpy wizard cat" and a local AI writes a printable prompt, FLUX 3 draws 4
+  pictures one by one, the AI checks them and the best one goes on to the print. One idea per line makes
+  an overnight batch.
+  - **Figurine or realistic** style, with or without a **display base**.
+  - **Reference photos** (up to 3, dropped or pasted) make it look like a particular person, pet or toy;
+    their background is cut away first, and the checker judges the likeness against them.
+- **Live progress**: every stage with its own step count (12/50), timing and a pulsing marker, an
+  overall ETA, progress shots (the candidate pictures, cut-out, UltraTex's painted views) and a 3D
+  viewer that adds each model as it is made.
+- **Checkpoints**: optional stops at the *picture* (pick 1 of 4), after the *shape* (~3 min) and after the
+  *detail* (~7 min). Continue, *try another* (re-run just that step with a new seed), or stop — before the
+  long painting step. Continuing reuses everything already made. The shape checkpoint warns when the shape
+  came out as a flat slab (a cardboard cut-out).
 - **Flat-slab rescue**: when a flat cartoon gives a cardboard cut-out, FLUX draws a side view of it and
   TRELLIS.2 builds the shape again from both views — by itself in unattended runs, or with *Try with a side
   view* at the shape checkpoint (in a test, a slab of depth 0.10 came back at 0.46; shapes that were already
@@ -76,13 +86,14 @@ the dragon is a hand-painted picture. Flat colours print much faster than painte
 | OS | Windows 10 / 11 |
 | GPU | NVIDIA, **16 GB+ VRAM** recommended. Tested on a 24 GB RTX PRO 5000 laptop, where a print was seen using about 13 GB; 16 GB cards have not been tested yet |
 | RAM | **32 GB+** (peaks around 33 GB during sealing and the print step) |
-| Disk | ~60 GB (ComfyUI, PyTorch, ~33 GB of models) |
-
-These are for the studio itself. The optional, experimental **Split into pieces** feature is not part
-of it: it is off and hidden unless you install it separately, and only then needs more (a 24 GB card,
-see [Experimental: split into pieces](#experimental-split-into-pieces)).
+| Disk | ~60 GB (ComfyUI, PyTorch, ~33 GB of models); *Describe it* adds ~29 GB |
 | Software | [Git for Windows](https://git-scm.com/download/win), [Bambu Studio](https://bambulab.com/en/download/studio) |
 | Printer | Bambu Lab A1 mini with AMS lite out of the box (A1, P1S and X1C presets included) |
+
+These are for the studio itself. The two optional installs: **Describe it** runs its LLM only while a
+picture is made and stops it before the 3D work, so the numbers above don't change (it uses Qwen3.8-27B on
+cards with 20 GB+, Qwen3.5-9B below). The experimental **Split into pieces** is off and hidden unless you
+install it, and only then needs a 24 GB card (see [Experimental: split into pieces](#experimental-split-into-pieces)).
 
 ## Install
 
@@ -105,8 +116,9 @@ It ends with a GPU self-test. Expect 30–60 minutes, mostly downloads. Safe to 
 ## Use
 
 1. Double-click **`Start Hi3D Print Studio.bat`** — the page opens at http://127.0.0.1:7870.
-2. Drop a picture, pick height, filament colours, colour quality (Best = 25 steps, Fast = 4) and
-   whether to stop at the checkpoints. Click **Make it**.
+2. Drop a picture (or paste one with Ctrl+V), or switch to **Describe it** and type an idea. Pick height,
+   filament colours, colour quality (Best = 25 steps, Fast = 4) and whether to stop at the checkpoints.
+   Click **Make it**.
 3. Watch the stages, previews and 3D models. At a checkpoint, spin the model and decide.
 4. When it's done: **Open in Bambu Studio**, turn on supports if it says so, print.
 
@@ -122,21 +134,23 @@ colours, as these prompts ask for), so ask for exactly as many colours as you ha
 ## How it works
 
 ```
-picture ─► cut-out (BiRefNet) ─► shape (TRELLIS.2 or Pixal3D) ─► remesh ─► Hi3D 512 ─► Hi3D 1024
-        ─► paint mesh ─► UltraTex painting (FLUX.2 Klein) ──┐
-        ─► WTiVo seal ─► fill hollows ─► 1M faces ─► colours from the painting ─► filament colours
+(idea ─► LLM prompt ─► FLUX 3 pictures ─► LLM check ─►) picture
+        ─► cut-out (BiRefNet) ─► shape (TRELLIS.2 or Pixal3D) ─► remesh ─► Hi3D 512 ─► Hi3D 1024
+        ─► WTiVo seal ─► paint mesh ─► UltraTex painting (FLUX.2 Klein)
+        ─► fill hollows ─► 1M faces ─► colours from the painting ─► filament colours
         ─► Bambu Studio project + slice check
 ```
 
 | Stage | Typical time | |
 |---|---|---|
+| Picture | ~1–4 min | only with *Describe it*: prompt, 4 pictures, checks |
 | Cut-out | seconds | BiRefNet background removal |
 | Shape | ~1.5 min | TRELLIS.2 at 1024 (Pixal3D selectable) |
 | Clean-up | ~3 min | two remesh passes (AeroX's tip) |
 | Hi3D 512 → 1024 | ~3 min | Hi3D adds hair-fine detail |
+| Seal | ~2 min | WTiVo: one closed solid |
 | Paint mesh | ~30 s | detail mesh simplified to 60k faces for painting |
 | Painting | ~4 min | UltraTex paints colour from your picture, all the way round |
-| Seal | ~2 min | WTiVo: one closed solid |
 | Print file | ~2.5 min | hollows filled, colours copied, reduced to filaments, Bambu slice check |
 
 The studio (`studio/`) is a small aiohttp server that runs ComfyUI hidden in the background and
@@ -145,6 +159,8 @@ print step is a ComfyUI node in `comfyui_nodes/Hi3D-ColourPrint/`.
 
 ## Describe it: no picture needed
 
+![Describe it: type "Abraham Lincoln" and add a reference photo; FLUX 3 draws 4 pictures, the AI picks the best; then the painted model and the print colours](docs/images/lincoln_describe.jpg)
+
 With **Describe it** (next to *Picture* in New print) you type an idea instead of dropping a picture:
 
 1. **Prompt.** A local LLM, Qwen3.8-27B run by [llama.cpp](https://github.com/ggml-org/llama.cpp) (Qwen3.5-9B on
@@ -152,8 +168,8 @@ With **Describe it** (next to *Picture* in New print) you type an idea instead o
    stubby body, pose and props, and exactly as many colours as you have filaments, each a different hue. The
    code fills those slots into the fixed template, so the rules that make a picture printable (whole figure,
    flat base, chunky parts, flat colours, soft light) are always there. It takes about 7 seconds (3 with the 9B).
-2. **Pictures.** FLUX 3 Image Klein draws 4 candidates (FLUX.2 Klein 9B, already installed for painting,
-   if FLUX 3 isn't).
+2. **Pictures.** FLUX 3 Image Klein draws 4 candidates, one at a time so each shows up as soon as it is
+   drawn (FLUX.2 Klein 9B, already installed for painting, if FLUX 3 isn't).
 3. **Check.** The same LLM looks at each picture and checks it: one figurine, whole figure in frame, on its
    base, no thin parts or capes, plain backdrop, flat colours, matches the idea. Pixel checks catch a figure
    cut off at the edge. If none passes, it draws 4 more.
@@ -166,13 +182,14 @@ asked to be a little thicker, but very fine detail can still be lost or break in
 spokes, for example). *Display base* (on by default) stands the figure on a round base, which gives the print
 a flat, stable bottom; without it the figure stands on its own feet or wheels and may need supports.
 
-**Reference photos** (optional, up to 3) make it look like someone or something in particular: a person, your
-pet, a toy. FLUX 3 uses them for *who* it is while the template still decides the figurine look, and the
+**Reference photos** (optional, up to 3; drop, pick or paste them) make it look like someone or something in
+particular: a person, your pet, a toy. FLUX 3 uses them for *who* it is while the template still decides the figurine look, and the
 checker then judges the likeness against the photo instead of from memory. *Remove the photos' background*
 (on by default) cuts the subject out first, so the photo's scenery and lighting don't leak in. A close-up of the
 face works much better than a full-length shot. In a test, Churchill from his name alone came out as a generic
 white-haired man with a moustache (likeness 2–4/10 by the checker); with his 1941 portrait as reference he was
-clearly himself (8–9/10). With photos, facial hair comes from the photo, not from the LLM's memory.
+clearly himself (8–9/10). With photos, the LLM also looks at them, so hair, skin and clothing colours come
+from the photo, not from its memory (it had given Churchill a beard and Reagan white hair).
 
 The LLM only runs while a picture is being made; it is stopped before the 3D work, so the requirements
 above don't change. Install it with:
@@ -181,11 +198,11 @@ above don't change. Install it with:
 bash setup/install_imagine.sh
 ```
 
-That downloads llama.cpp's official CUDA build and the LLM (about 18 GB, or 8.5 GB for the 9B, into `llm/`). FLUX 3 Image
-Klein is gated: log in at Hugging Face, accept its licence on the
-[model page](https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy), create a Read token and run
-`ComfyUI_py312\python_embeded\python.exe -c "from huggingface_hub import login; login()"` (paste the token)
-before the script, or run the script again later. FLUX 3
+That downloads llama.cpp's official CUDA build and the LLM (about 18 GB, or 8.5 GB for the 9B, into `llm/`).
+FLUX 3 Image Klein (~11 GB) is gated: log in at Hugging Face, accept its licence on the
+[model page](https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy), create a Read token
+(avatar → Access Tokens → Create new token → Read), then double-click **`Get FLUX 3 Klein.bat`** and paste
+the token. FLUX 3
 Image Klein uses the FLUX Kommunity License: free for non-commercial use and for businesses under
 US$5M revenue.
 
@@ -216,6 +233,7 @@ back as one big part; peg fit is untested on real prints. Code: `split/`.
 | UltraTex: *sparse backend unavailable* | Triton could not compile: re-run `Setup.bat` (it installs the Python headers Triton needs). |
 | A job sits at one stage forever with no GPU use | Check `studio/comfyui.log`. The engine runs with UTF-8 output; WTiVo stalls if it can't print a character. |
 | Port 7870 / 8189 already in use | Another studio or ComfyUI is running; close it or set `HI3D_STUDIO_PORT`. |
+| Continuing from a checkpoint redoes the clean-up and Hi3D | Fixed: the Memory Cleaner node's *always run* made the engine re-run everything after it; the studio now turns it off. Update to the latest version. |
 | Print takes 40 h | Colour changes drive print time. Fewer colours, larger colour areas, less painted shading (see the prompt guide), or a smaller print. |
 
 ## Credits and licences
