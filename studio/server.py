@@ -392,8 +392,18 @@ async def on_comfy(app, ev):
         job["started"] = now
     elif kind == "execution_cached":
         cached = {str(n) for n in data.get("nodes", [])}
-        job["_done_nodes"] |= cached
+        # Nodes of this prompt that the engine did not reuse will run again (after a checkpoint the
+        # engine can have dropped its saved results to free RAM): their stages are not done any more.
+        rerun = set(job.get("_prompt_nodes") or []) - cached
+        job["_done_nodes"] = (job["_done_nodes"] - rerun) | cached
         job["_cached_nodes"] = cached
+        for key, *_ in STAGES:
+            st = stage_state(job, key)
+            if WORK[key] & rerun and st["state"] in ("done", "cached"):
+                st.update(state="pending", fraction=0.0)
+                for k in ("seconds", "started", "step"):
+                    st.pop(k, None)
+                (job.get("_steps") or {}).pop(key, None)
     elif kind == "executing":
         nid = data.get("node")
         if nid is None:
@@ -875,6 +885,7 @@ async def submit_phase(app, job, phase):
         return
     job.pop("_silent_check", None)
     prompt = build_prompt(job, job["image_name"], phase)
+    job["_prompt_nodes"] = sorted(prompt)
     async with app["session"].post(COMFY_URL + "/prompt", json={"prompt": prompt, "client_id": CLIENT_ID}) as r:
         res = await r.json()
     if "prompt_id" not in res:
