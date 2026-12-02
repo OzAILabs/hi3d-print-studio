@@ -27,7 +27,7 @@ wasn't drawn by anyone: it came from typing "Abraham Lincoln" with one reference
 
 | | Frog Knight | Orc Warlord | Dragon | Abraham Lincoln |
 |---|---|---|---|---|
-| Picture → print file | 14.8 min | 18 min | ~25 min (both checkpoints) | ~5 min for 4 pictures, then 55 min (an unusually slow seal) |
+| Picture → print file | 14.8 min | 18 min | ~25 min (both checkpoints) | ~5 min for 4 pictures, then 55 min (sharing the PC with another AI model) |
 | Print time (Bambu slice check) | 21.0 h | 24.3 h | 38.8 h | 15.8 h |
 | Colour changes | 640 | 763 | 1,299 | 484 |
 | Filament (in the model) | 289 g (55 g) | 242 g (75 g) | 344 g (56 g) | 200 g (39 g) |
