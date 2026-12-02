@@ -44,7 +44,7 @@
           <input id="refFiles" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
           <span id="refThumbs" class="refThumbs"></span>
           <span class="refText"><b>Reference photos</b> <em>optional, up to 3: who or what it should look like
-            (a person, your pet, a toy). Click or drop.</em></span>
+            (a person, your pet, a toy). Click, drop or paste (Ctrl+V).</em></span>
         </label>
         <label class="check refCut" id="refCutWrap" hidden><input type="checkbox" id="refCut" checked><span><b>Remove the photos' background</b><em>only the subject guides the picture, not its scenery or lighting</em></span></label>
       </div>
@@ -54,7 +54,7 @@
         <span id="dropCount" class="dropCount" hidden></span>
         <div class="dropHint">
           <svg viewBox="0 0 24 24"><path d="M12 16V4m0 0-4 4m4-4 4 4M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          <b>Drop a picture</b><span>or click to choose · one object, any background</span><span>pick several for an overnight batch</span>
+          <b>Drop a picture</b><span>or click to choose, or paste (Ctrl+V) · one object, any background</span><span>pick several for an overnight batch</span>
         </div>
       </label>
       <div class="field"><span>Name</span><input id="name" type="text" placeholder="From the file name" maxlength="80"></div>
@@ -229,6 +229,6 @@
 
 <div id="lightbox" class="lightbox" hidden><img alt=""><div class="lbCap"></div></div>
 <div id="toast" class="toast" hidden></div>
-<script src="/static/app.js?v=24"></script>
+<script src="/static/app.js?v=25"></script>
 </body>
 </html>

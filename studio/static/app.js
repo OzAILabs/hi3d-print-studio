@@ -119,6 +119,15 @@ function initForm() {
   ["dragenter", "dragover"].forEach((e) => drop.addEventListener(e, (ev) => { ev.preventDefault(); drop.classList.add("over"); }));
   ["dragleave", "drop"].forEach((e) => drop.addEventListener(e, (ev) => { ev.preventDefault(); drop.classList.remove("over"); }));
   drop.addEventListener("drop", (ev) => setFiles(ev.dataTransfer.files));
+  // Ctrl+V with an image on the clipboard: the picture (Picture mode) or a reference photo (Describe it).
+  document.addEventListener("paste", (ev) => {
+    const images = [...(ev.clipboardData?.items || [])].filter((it) => it.kind === "file" && it.type.startsWith("image/"))
+      .map((it, i) => { const f = it.getAsFile(); return new File([f], f.name && f.name !== "image.png" ? f.name : `pasted-${Date.now()}-${i}.png`, { type: f.type }); });
+    if (!images.length) return;                     // plain text: let it paste normally
+    ev.preventDefault();
+    if (state.mode === "idea") { setRefs(images); toast("Added the pasted picture as a reference photo."); }
+    else { setFiles(images); toast("Using the pasted picture."); }
+  });
   $("#height").addEventListener("input", (e) => ($("#heightVal").textContent = `${e.target.value} mm`));
   $$(".seg").forEach((seg) => seg.addEventListener("click", (e) => {
     if (e.target.tagName !== "BUTTON") return;
