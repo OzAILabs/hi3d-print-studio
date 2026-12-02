@@ -306,8 +306,12 @@ async def ensure_engine(app):
     await broadcast_engine()
     env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
     logf = open(HERE / "comfyui.log", "ab")
+    # --cache-ram 6 8 (a safeguard): drop cached results only when free RAM is really short (6 GB for ones in use,
+    # 8 GB for idle ones). The default idle target is ALL of the RAM (it counts physical RAM only), so
+    # after every step it may drop whatever the current run has not reached yet (the main cause of
+    # re-runs after a checkpoint was the Memory Cleaner, see build_prompt).
     cmd = [str(COMFY_PY), "-s", "ComfyUI/main.py", "--windows-standalone-build", "--port", "8189",
-           "--disable-auto-launch"]
+           "--disable-auto-launch", "--cache-ram", "6", "8"]
     # Detached, so restarting or closing the studio does not kill a job in the middle.
     flags = 0x08000000 | 0x00000200          # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
     try:
@@ -794,6 +798,11 @@ def build_prompt(job, image_name, phase="full"):
         if isinstance(prefix, str) and "JOB" in prefix:
             node["inputs"]["filename_prefix"] = prefix.replace("JOB", job["id"])
     p["122"]["inputs"]["image"] = image_name
+    # The Memory Cleaner (408) sits between the shape and the clean-up. With always_run on it stamps
+    # itself "changed" with the current time on every run, which makes the engine re-run everything
+    # after it: each part sent after a checkpoint redid the clean-up and both Hi3D passes (~7 min).
+    # Off, it still cleans whenever a new shape arrives.
+    p["408"]["inputs"]["always_run"] = False
     p["316"]["inputs"]["value"] = s["shape_model"] == "trellis2"
     steps = 25 if s["colour_quality"] == "best" else 4
     p["358"]["inputs"]["steps"] = p["358"]["inputs"]["extra_steps"] = steps
