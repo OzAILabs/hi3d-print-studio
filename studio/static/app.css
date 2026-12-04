@@ -293,6 +293,10 @@ button.primary, .primary {
 .stage.waiting .ds { color: var(--warn); }
 .stage.waiting .tm { color: var(--warn); }
 .stage.waiting:hover { background: rgba(245, 184, 74, 0.15); }
+.stage.hasShot { cursor: zoom-in; }
+.stage.hasShot:hover { background: rgba(255, 255, 255, 0.04); }
+.stage .shotLink { font-size: 12px; color: var(--dim); margin-left: 4px; }
+.stage.hasShot:hover .shotLink { color: var(--accent); }
 .stage.done .ico, .stage.cached .ico { background: rgba(62, 207, 142, 0.15); border-color: rgba(62, 207, 142, 0.6); color: var(--good); }
 .stage.failed .ico { background: rgba(255, 107, 122, 0.15); border-color: rgba(255, 107, 122, 0.6); color: var(--bad); }
 

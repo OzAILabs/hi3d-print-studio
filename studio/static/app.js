@@ -382,6 +382,17 @@ function waitingStage(job) {
   return Object.keys(job.stages).find((k) => !["done", "cached"].includes(job.stages[k].state)) || null;
 }
 
+// The picture a stage made (its latest progress shot; the chosen picture for "Picture"), so a
+// stage in the Progress list can be clicked to see it full size.
+function stageShot(job, key) {
+  const im = job.imagine;
+  if (key === "picture" && im && im.chosen != null && im.candidates[im.chosen]) {
+    return { file: im.candidates[im.chosen].file, label: `The picture used (picture ${im.chosen + 1})` };
+  }
+  const shots = (job.shots || []).filter((s) => s.stage === key && !/^Mask$/.test(s.label));
+  return shots.length ? shots[shots.length - 1] : null;
+}
+
 function renderStages(job) {
   const order = Object.keys(job.stages);
   const waiting = waitingStage(job);
@@ -398,9 +409,10 @@ function renderStages(job) {
     const time = s.state === "running" && s.started ? fmtDur(Date.now() / 1000 - s.started)
       : s.seconds ? fmtDur(s.seconds) : s.state === "cached" ? "reused" : "";
     const step = s.state === "running" && s.step ? ` · ${String(s.step).match(/^\d+(\/\d+)?$/) ? `step ${s.step}` : s.step}` : "";
-    return `<li class="stage ${s.state}">
+    const shot = stageShot(job, k);
+    return `<li class="stage ${s.state}${shot ? " hasShot" : ""}" data-stage="${k}"${shot ? ` title="Show what this step made"` : ""}>
       <span class="ico">${icon}</span>
-      <div><div class="nm">${s.title}</div><div class="ds">${shapeName(job, s.description)}${step}</div></div>
+      <div><div class="nm">${s.title}${shot ? ` <span class="shotLink">⤢</span>` : ""}</div><div class="ds">${shapeName(job, s.description)}${step}</div></div>
       <span class="tm">${time}</span>
       <div class="sb"><div style="width:${Math.round((s.fraction || 0) * 100)}%"></div></div>
     </li>`;
@@ -629,7 +641,11 @@ function initActions() {
   $$("#tabs button").forEach((b) => b.addEventListener("click", () => { state.autoTab = false; setTab(b.dataset.tab); }));
   $("#lightbox").addEventListener("click", () => ($("#lightbox").hidden = true));
   $("#stages").addEventListener("click", (e) => {
-    if (e.target.closest(".stage.waiting")) $("#gate").scrollIntoView({ behavior: "smooth", block: "center" });
+    if (e.target.closest(".stage.waiting")) { $("#gate").scrollIntoView({ behavior: "smooth", block: "center" }); return; }
+    const row = e.target.closest(".stage.hasShot");
+    const job = state.jobs[state.sel];
+    const shot = row && job && stageShot(job, row.dataset.stage);
+    if (shot) openLightbox(fileUrl(job, shot.file), shot.label);
   });
   $("#cancelBtn").addEventListener("click", async () => {
     if (!confirm("Cancel this job?")) return;

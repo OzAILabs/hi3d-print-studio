@@ -876,8 +876,9 @@ def build_prompt(job, image_name, phase="full"):
     outputs = []
     for g in GATE_ORDER[:GATE_ORDER.index(phase) + 1]:
         outputs += GATES[g]["outputs"]
-    if "916" in p:
-        outputs.append("916")
+    for preview in ("916", "939"):          # the side view and the clay picture show as progress shots
+        if preview in p:
+            outputs.append(preview)
     keep, stack = set(), list(outputs)
     while stack:
         nid = stack.pop()
