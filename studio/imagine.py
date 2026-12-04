@@ -94,7 +94,7 @@ Rules for a printable figure:
 - One single character or object. No second figure, no pet beside it, no scenery.
 - Solid and printable: no capes, no flowing cloth, no hair or clothes that flare out, no flags or banners, no loose chains, no thin spikes. STYLE figurine: compact and chunky, no thin or spindly parts. STYLE realistic: thin real parts (spokes, cables, rails, straps) are kept but made a little thicker and solid. Props are short and thick and rest on the base or ground, or are pressed against the body.
 - Hair is one solid sculpted shape. Glasses have thick frames sculpted onto the face. Hats sit close to the head.
-- Exactly N colours (when the request says "N = up to ...", as many as the subject really has, from 4 up to that number: never invent extra colours to reach it), each a clearly different hue: never two shades of the same colour (not two greens, not two browns, not black and dark grey, not white and cream). Only when N is 6 or more, one hue may be used twice as one clearly light and one clearly dark shade (such as sky blue and navy, or light green and dark green); never three of one hue. Every visible part, including skin, hair, eyes, clothes, props and the base, is painted in one of the N colours. If a part needs a colour you have no room for, give it one of the N colours already used.
+- Exactly N colours (when the request says "N = up to ...", one colour for each visibly different part or material the subject really has, from 4 up to that number; see the request), each a clearly different hue: never two shades of the same colour (not two greens, not two browns, not black and dark grey, not white and cream). Only when N is 6 or more, one hue may be used twice as one clearly light and one clearly dark shade (such as sky blue and navy, or light green and dark green); never three of one hue. Every visible part, including skin, hair, eyes, clothes, props and the base, is painted in one of the N colours. If a part needs a colour you have no room for, give it one of the N colours already used.
 - No text, logos, numbers, patterns or stripes.
 - Real people are shown respectfully: a friendly caricature (STYLE figurine) or a realistic likeness (STYLE realistic). Never mocking, never violent.
 """
@@ -114,8 +114,16 @@ def slot_request(idea, n, has_refs=False, style="figurine", base=True):
             "unless it is part of the subject's best-known look."
             if has_refs else "")
     if n >= MANY:
-        return (f"{head}N = up to {n}\nIdea: {idea.strip()}{refs}\n\nReply with the JSON object only, with as many "
-                f"colours as this subject really has, from 4 to {n}.")
+        # Asked only for "as many as it really has", the LLM went for the minimum (a Predator got 4:
+        # no silver helmet, skin, gold rings or blue lights), so it now lists the parts first.
+        return (f"{head}N = up to {n}\nIdea: {idea.strip()}{refs}\n\nThis print can use up to {n} filament colours. "
+                "In \"appearance\", first name every visibly different part or material of the subject and its "
+                "colour (for example helmet or hat, face or skin, hair, armour or clothes, belt, boots, gloves, "
+                "jewellery or trim, glowing lights or eyes, weapon or prop, base). Then give \"colours\" one entry "
+                "per different colour you named: merge parts only when they really are the same colour, and give "
+                "small accents (lights, eyes, rings, trim) their own colour while there is room. A detailed "
+                f"character or costume usually needs 6 to {n}; a plain creature or object fewer, never under 4.\n\n"
+                f"Reply with the JSON object only, with 4 to {n} colours.")
     return f"{head}N = {n}\nIdea: {idea.strip()}{refs}\n\nReply with the JSON object only, with exactly {n} colours."
 
 
@@ -465,6 +473,36 @@ LIGHT_SHADE = r"light|pale|pastel|baby|sky|bright|lemon|mint|lime|cream"
 DARK_SHADE = r"dark|deep|navy|forest|maroon|burgundy|chocolate|charcoal|olive|midnight|plum|indigo"
 
 
+def merge_close_shades(slots):
+    """With many colours: fold a colour into an earlier one of its family instead of rejecting the answer.
+
+    Rejecting made the LLM shrink a Predator from 7 colours (silver, black, dark grey, red...) to 4 over
+    retries; merging dark grey into black keeps the other six. A light and a dark shade of one family
+    stay apart (once per family), as colour_problem allows."""
+    kept, fams = [], {}
+    for c in slots["colours"]:
+        f = colour_family(c["colour"], c["where"])
+        j = fams.get(f) if f else None
+        if j is not None:
+            first = kept[j[0]]["colour"].lower()
+            b = c["colour"].lower()
+            light_dark = ((re.search(LIGHT_SHADE, first) and re.search(DARK_SHADE, b))
+                          or (re.search(DARK_SHADE, first) and re.search(LIGHT_SHADE, b)))
+            if light_dark and len(j) == 1:
+                fams[f] = j + [len(kept)]
+                kept.append(dict(c))
+                continue
+            target = kept[j[0]]
+            target["where"] = f"{target['where']} and {c['where']}"
+            continue
+        if f:
+            fams[f] = [len(kept)]
+        kept.append(dict(c))
+    merged = len(slots["colours"]) - len(kept)
+    slots["colours"] = kept
+    return merged
+
+
 def colour_problem(slots, asked=None):
     """Why the colours won't print as separate filaments, or ''.
 
@@ -520,6 +558,14 @@ async def write_slots(session, idea, n, seed, tries=4, has_refs=False, style="fi
             except (ValueError, json.JSONDecodeError) as e:
                 why = str(e)
                 continue
+            if n >= MANY:
+                before = [c["colour"] for c in slots["colours"]]
+                if merge_close_shades(slots):
+                    slots["colour_note"] = f"merged close shades: {', '.join(before)}"
+                if len(slots["colours"]) < 4:
+                    why = (f"only {len(slots['colours'])} clearly different colours ({', '.join(before)}); "
+                           "name more parts of the subject that have their own colour")
+                    continue
             why = colour_problem(slots, n)
             if why:
                 close_shades = (slots, why)
