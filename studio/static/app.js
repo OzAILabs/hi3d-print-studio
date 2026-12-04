@@ -374,10 +374,26 @@ function renderGate(job) {
   ["#gateGo", "#gateRetry", "#gateStop", "#gateSide"].forEach((s) => ($(s).disabled = false));
 }
 
+// At a checkpoint the next stage says it is waiting for you (the buttons are at the top of the job,
+// often scrolled out of sight); clicking it scrolls back to them.
+const GATE_WORDS = { picture: "pick a picture", shape: "check the shape", detail: "check the detail" };
+function waitingStage(job) {
+  if (job.status !== "paused" || !job.gate) return null;
+  return Object.keys(job.stages).find((k) => !["done", "cached"].includes(job.stages[k].state)) || null;
+}
+
 function renderStages(job) {
   const order = Object.keys(job.stages);
+  const waiting = waitingStage(job);
   $("#stages").innerHTML = order.map((k, i) => {
     const s = job.stages[k];
+    if (k === waiting) {
+      return `<li class="stage waiting" title="Go to the checkpoint buttons">
+      <span class="ico">⏸</span>
+      <div><div class="nm">${s.title}</div><div class="ds">Waiting for you: ${GATE_WORDS[job.gate] || "check the result"}, then continue ↑</div></div>
+      <span class="tm">your turn</span>
+    </li>`;
+    }
     const icon = s.state === "done" || s.state === "cached" ? "✓" : s.state === "failed" ? "!" : String(i + 1);
     const time = s.state === "running" && s.started ? fmtDur(Date.now() / 1000 - s.started)
       : s.seconds ? fmtDur(s.seconds) : s.state === "cached" ? "reused" : "";
@@ -612,6 +628,9 @@ async function post(url, method = "POST") {
 function initActions() {
   $$("#tabs button").forEach((b) => b.addEventListener("click", () => { state.autoTab = false; setTab(b.dataset.tab); }));
   $("#lightbox").addEventListener("click", () => ($("#lightbox").hidden = true));
+  $("#stages").addEventListener("click", (e) => {
+    if (e.target.closest(".stage.waiting")) $("#gate").scrollIntoView({ behavior: "smooth", block: "center" });
+  });
   $("#cancelBtn").addEventListener("click", async () => {
     if (!confirm("Cancel this job?")) return;
     try { await post(`/api/jobs/${state.sel}/cancel`); toast("Cancelling…"); } catch (e) { toast(e.message); }

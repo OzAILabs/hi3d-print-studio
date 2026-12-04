@@ -552,6 +552,14 @@ def recompute_stages(job, now):
                 st.pop("step", None)
         if stage_state(job, order[last])["state"] == "running":
             job["current_stage"] = order[last]
+    # A stage only starts on its work nodes, so while the engine loads the next stage's models
+    # (FLUX 3 before the clay picture, UltraTex before painting) nothing would pulse: the next
+    # stage counts as running from then on.
+    if job.get("status") == "running" and not any(stage_state(job, k)["state"] == "running" for k in order):
+        nxt = next((k for k in order if stage_state(job, k)["state"] == "pending"), None)
+        if nxt:
+            stage_state(job, nxt).update(state="running", started=now)
+            job["current_stage"] = nxt
 
 
 async def on_output(app, job, nid, output):
