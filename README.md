@@ -78,7 +78,8 @@ the dragon is a hand-painted picture. Flat colours print much faster than painte
   closed pieces along its parts, with a peg and matching hole at each joint, as its own Bambu project.
 - **Two printers**: *A1 mini · 4 colours* (AMS lite) or *H3C · up to 9*. The H3C's nine print tools each hold
   their own filament, so 5–9 colour prints don't purge between colours. The studio remembers your choice; *Describe
-  it* plans as many colours as you pick (with 6 or more, one hue may appear as a light and a dark shade), and
+  it* plans exactly as many colours as you pick up to 5; from 6 it uses as many as the subject really has (at
+  least 4, up to your number: a parrot pirate got 7, a grey-brown monster 4) instead of making up near-duplicates, and
   *Change filament colours* goes up to the printer's limit. The H3C needs Bambu Studio 2.9.1 or later for its
   presets; until then the studio says so.
 - **Real print files**: the Hi3D detail mesh is sealed with WTiVo, enclosed hollows (open-bottomed

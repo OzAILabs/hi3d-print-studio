@@ -94,10 +94,15 @@ Rules for a printable figure:
 - One single character or object. No second figure, no pet beside it, no scenery.
 - Solid and printable: no capes, no flowing cloth, no hair or clothes that flare out, no flags or banners, no loose chains, no thin spikes. STYLE figurine: compact and chunky, no thin or spindly parts. STYLE realistic: thin real parts (spokes, cables, rails, straps) are kept but made a little thicker and solid. Props are short and thick and rest on the base or ground, or are pressed against the body.
 - Hair is one solid sculpted shape. Glasses have thick frames sculpted onto the face. Hats sit close to the head.
-- Exactly N colours, each a clearly different hue: never two shades of the same colour (not two greens, not two browns, not black and dark grey, not white and cream). Only when N is 6 or more, one hue may be used twice as one clearly light and one clearly dark shade (such as sky blue and navy, or light green and dark green); never three of one hue. Every visible part, including skin, hair, eyes, clothes, props and the base, is painted in one of the N colours. If a part needs a colour you have no room for, give it one of the N colours already used.
+- Exactly N colours (when the request says "N = up to ...", as many as the subject really has, from 4 up to that number: never invent extra colours to reach it), each a clearly different hue: never two shades of the same colour (not two greens, not two browns, not black and dark grey, not white and cream). Only when N is 6 or more, one hue may be used twice as one clearly light and one clearly dark shade (such as sky blue and navy, or light green and dark green); never three of one hue. Every visible part, including skin, hair, eyes, clothes, props and the base, is painted in one of the N colours. If a part needs a colour you have no room for, give it one of the N colours already used.
 - No text, logos, numbers, patterns or stripes.
 - Real people are shown respectfully: a friendly caricature (STYLE figurine) or a realistic likeness (STYLE realistic). Never mocking, never violent.
 """
+
+
+# From this many filament colours (the H3C takes 9) a subject gets as many as it really has, at least 4:
+# a grey-brown monster asked for 9 different hues only made up near-duplicates (black and dark grey).
+MANY = 6
 
 
 def slot_request(idea, n, has_refs=False, style="figurine", base=True):
@@ -108,6 +113,9 @@ def slot_request(idea, n, has_refs=False, style="figurine", base=True):
             "photos, and choose the colours from that. Give no hat, glasses or accessory the photos don't show "
             "unless it is part of the subject's best-known look."
             if has_refs else "")
+    if n >= MANY:
+        return (f"{head}N = up to {n}\nIdea: {idea.strip()}{refs}\n\nReply with the JSON object only, with as many "
+                f"colours as this subject really has, from 4 to {n}.")
     return f"{head}N = {n}\nIdea: {idea.strip()}{refs}\n\nReply with the JSON object only, with exactly {n} colours."
 
 
@@ -124,8 +132,9 @@ def parse_slots(text, n):
     if missing:
         raise ValueError(f"missing {missing}")
     cols = [c for c in s["colours"] if isinstance(c, dict) and c.get("colour") and c.get("where")]
-    if len(cols) < n:
-        raise ValueError(f"{len(cols)} colours instead of {n}")
+    least = min(n, 4) if n >= MANY else n
+    if len(cols) < least:
+        raise ValueError(f"{len(cols)} colours instead of {n if n < MANY else f'4 to {n}'}")
     s["colours"] = cols[:n]
     s["material"] = s.get("material") if s.get("material") in ("vinyl", "resin", "clay", "wooden") else "vinyl"
     for k in ("name", "base_detail", "likeness"):
@@ -174,6 +183,7 @@ def assemble(s, n, style="figurine", base=True):
     style "figurine": a chunky, stubby collectible toy (the default; prints best).
     style "realistic": a detailed scale model with true proportions; thin parts are thickened.
     base: on a round display base (a flat, stable bottom to print on) or standing by itself."""
+    n = len(s["colours"])                  # (from 6 asked for, the subject's own count, 4 or more)
     word = WORDS.get(n, str(n))
     real = style == "realistic"
     subject = re.sub(r"^(a|an)\s+single\s+", "a ", _clean(s["subject"]), flags=re.I)
@@ -455,12 +465,12 @@ LIGHT_SHADE = r"light|pale|pastel|baby|sky|bright|lemon|mint|lime|cream"
 DARK_SHADE = r"dark|deep|navy|forest|maroon|burgundy|chocolate|charcoal|olive|midnight|plum|indigo"
 
 
-def colour_problem(slots):
+def colour_problem(slots, asked=None):
     """Why the colours won't print as separate filaments, or ''.
 
     Up to 5 colours each must be its own colour family. With 6 or more (the H3C takes 9) one family
     may appear twice, as one clearly light and one clearly dark shade, which the print step keeps apart."""
-    many = len(slots["colours"]) >= 6
+    many = (asked or len(slots["colours"])) >= MANY
     seen = {}
     for c in slots["colours"]:
         f = colour_family(c["colour"], c["where"])
@@ -490,35 +500,46 @@ async def write_slots(session, idea, n, seed, tries=4, has_refs=False, style="fi
     has_refs = has_refs or bool(ref_paths)
     photos = [{"type": "image_url", "image_url": {"url": _data_url(p, 640)}} for p in ref_paths]
     why = ""
-    for i in range(tries):
-        request = slot_request(idea, n, has_refs, style, base)
-        if why:                                  # tell it what was wrong with the last answer
-            request += f"\n\nYour previous answer could not be used: {why}. Fix that."
-        content = photos + [{"type": "text", "text": request}] if photos else request
-        text = await llm.chat(session, SLOT_SYSTEM, content, seed + i)
-        try:
-            slots = parse_slots(text, n)
-        except (ValueError, json.JSONDecodeError) as e:
-            why = str(e)
-            continue
-        why = colour_problem(slots)
-        if not why:
-            slots["attempts"] = i + 1
-            name = idea.strip().rstrip(".")
-            if has_refs:
-                slots["likeness"] = ""                     # the photos carry the face
-            if has_refs and not photos:
-                # The LLM's memory of facial hair is unreliable (it gave Churchill a beard), so
-                # without seeing the photos it doesn't get to paint any.
-                for c in slots["colours"]:
-                    where = re.sub(r"\b(beards?|moustaches?|mustaches?|stubble|goatees?|whiskers|sideburns)\b", "",
-                                   c["where"], flags=re.I)
-                    where = re.sub(r"\s*(,\s*|\band\b\s*)+(?=$)|^\s*(,\s*|\band\b\s*)+", "", where.strip(), flags=re.I)
-                    c["where"] = re.sub(r"\s*,\s*(,\s*)+|\band\s+and\b", ", ", where).strip(" ,") or "small details"
-            if (slots.get("likeness") or has_refs) and len(name) <= 60 and name.lower() not in slots["subject"].lower():
-                # a real person: FLUX knows the face by name, so the name must be in the prompt
-                slots["subject"] = f"{name}, {slots['subject']}"
-            return slots
+    close_shades = None                          # the last answer whose only fault was two close shades
+    for i in range(tries + 1):
+        if i == tries:
+            # With many colours (6+), two close shades only print as similar filaments, and the print
+            # step merges them if the picture paints them as one: use that answer rather than stop.
+            if close_shades is None or n < MANY:
+                break
+            slots, note = close_shades
+            slots["colour_note"] = note
+        else:
+            request = slot_request(idea, n, has_refs, style, base)
+            if why:                              # tell it what was wrong with the last answer
+                request += f"\n\nYour previous answer could not be used: {why}. Fix that."
+            content = photos + [{"type": "text", "text": request}] if photos else request
+            text = await llm.chat(session, SLOT_SYSTEM, content, seed + i)
+            try:
+                slots = parse_slots(text, n)
+            except (ValueError, json.JSONDecodeError) as e:
+                why = str(e)
+                continue
+            why = colour_problem(slots, n)
+            if why:
+                close_shades = (slots, why)
+                continue
+        slots["attempts"] = min(i + 1, tries)
+        name = idea.strip().rstrip(".")
+        if has_refs:
+            slots["likeness"] = ""                     # the photos carry the face
+        if has_refs and not photos:
+            # The LLM's memory of facial hair is unreliable (it gave Churchill a beard), so
+            # without seeing the photos it doesn't get to paint any.
+            for c in slots["colours"]:
+                where = re.sub(r"\b(beards?|moustaches?|mustaches?|stubble|goatees?|whiskers|sideburns)\b", "",
+                               c["where"], flags=re.I)
+                where = re.sub(r"\s*(,\s*|\band\b\s*)+(?=$)|^\s*(,\s*|\band\b\s*)+", "", where.strip(), flags=re.I)
+                c["where"] = re.sub(r"\s*,\s*(,\s*)+|\band\s+and\b", ", ", where).strip(" ,") or "small details"
+        if (slots.get("likeness") or has_refs) and len(name) <= 60 and name.lower() not in slots["subject"].lower():
+            # a real person: FLUX knows the face by name, so the name must be in the prompt
+            slots["subject"] = f"{name}, {slots['subject']}"
+        return slots
     raise RuntimeError(f"The LLM did not give usable figure details ({why})")
 
 
