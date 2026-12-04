@@ -98,6 +98,7 @@ function initForm() {
   const showRefs = () => {
     $("#refThumbs").innerHTML = state.refs.map((f, i) =>
       `<span class="refThumb"><img src="${URL.createObjectURL(f)}" alt=""><button type="button" data-i="${i}" title="Remove this photo">×</button></span>`).join("");
+    $$("#refThumbs img").forEach((el) => el.addEventListener("click", () => openLightbox(el.src, "Reference photo")));
     $$("#refThumbs button").forEach((b) => b.addEventListener("click", (ev) => {
       ev.preventDefault(); ev.stopPropagation();          // (inside the label: don't open the file picker)
       state.refs.splice(+b.dataset.i, 1);
@@ -133,6 +134,8 @@ function initForm() {
     if (e.target.tagName !== "BUTTON") return;
     $$("button", seg).forEach((b) => b.classList.toggle("on", b === e.target));
   }));
+  $("#printerSeg").addEventListener("click", (e) => { if (e.target.tagName === "BUTTON") applyPrinter(e.target.dataset.v, true); });
+  applyPrinter(localStorage.getItem("printer") || "A1 mini 0.4");
   $("#newForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const byIdea = state.mode === "idea";
@@ -159,6 +162,7 @@ function initForm() {
         }
         fd.append("height_mm", $("#height").value);
         fd.append("colours", $("#colours .on").textContent);
+        fd.append("printer", $("#printerSeg .on").dataset.v);
         fd.append("colour_quality", $("#quality .on").dataset.v);
         fd.append("shape_model", $("#shape .on").dataset.v);
         fd.append("seed", $("#seed").value.trim());
@@ -240,7 +244,7 @@ function render() {
   chip.className = `chip ${job.status}`;
   chip.textContent = statusText[job.status] || job.status;
   const p = job.params || {};
-  $("#jobMeta").textContent = [`${p.height_mm} mm`, `${p.colours} colours`, p.colour_quality === "best" ? "best colour" : "fast colour",
+  $("#jobMeta").textContent = [PRINTER_NAMES[p.printer] || p.printer, `${p.height_mm} mm`, `${p.colours} colours`, p.colour_quality === "best" ? "best colour" : "fast colour",
     shapeModelName(p.shape_model), `seed ${p.seed}`, fmtDate(job.created),
     ...(p.ink_cleanup ? ["outlines cleaned"] : []), ...(p.idea ? ["from a description"] : []), ...(job.side_view ? ["shape rescued with a side view"] : []), ...(p.batch ? ["batch"] : [])].join(" · ");
   const pct = Math.round((job.progress || 0) * 100);
@@ -289,6 +293,33 @@ function render() {
       if (!r.ok) throw new Error(await r.text());
     } catch (e) { toast(e.message); rp.disabled = false; rp.textContent = "Retry the print file"; }
   });
+}
+
+// The printer: how many filament colours it takes at once and how tall a print can be.
+const PRINTER_NAMES = { "A1 mini 0.4": "A1 mini", "A1 0.4": "A1", "P1S 0.4": "P1S", "X1C 0.4": "X1 Carbon", "H3C 0.4": "H3C" };
+function printerInfo(id) {
+  return (state.printers || []).find((p) => p.id === id)
+    || { id, colours: id === "H3C 0.4" ? 9 : 4, height_mm: id === "H3C 0.4" ? 325 : 180, installed: true };
+}
+
+function applyPrinter(id, chosen) {
+  if (!$(`#printerSeg [data-v="${id}"]`)) id = "A1 mini 0.4";
+  $$("#printerSeg button").forEach((b) => b.classList.toggle("on", b.dataset.v === id));
+  const p = printerInfo(id);
+  const cols = $$("#colours button");
+  cols.forEach((b, i) => { b.hidden = i >= p.colours; });
+  const on = $("#colours .on");
+  if (!on || on.hidden) {
+    cols.forEach((b) => b.classList.remove("on"));
+    cols[Math.min(p.colours, 4) - 1].classList.add("on");
+  }
+  const h = $("#height");
+  h.max = Math.min(p.height_mm, 320);
+  if (+h.value > +h.max) { h.value = h.max; $("#heightVal").textContent = `${h.value} mm`; }
+  $("#printerNote").textContent = `Bambu Lab ${PRINTER_NAMES[id] || id} · 0.4 mm · PLA Basic`
+    + (p.installed ? "" : " · update Bambu Studio to 2.9.1 or later for this printer");
+  $("#printerNote").classList.toggle("warn", !p.installed);
+  if (chosen) localStorage.setItem("printer", id);
 }
 
 function shapeModelName(m) {
@@ -438,8 +469,11 @@ function renderResult(job) {
   $("#dlBtn").href = fileUrl(job, "project.3mf");
   const stats = [];
   if (sm && sm.sliced) {
-    stats.push([`${sm.print_hours} h`, "Print time (A1 mini)"]);
-    stats.push([sm.colour_changes, "Colour changes"]);
+    const printer = (job.params || {}).printer || "A1 mini 0.4";
+    stats.push([`${sm.print_hours} h`, `Print time (${PRINTER_NAMES[printer] || printer})`]);
+    // The H3C's tools each hold a filament: colour changes are tool swaps, not filament swaps with purging
+    stats.push(printer === "H3C 0.4" ? [sm.colour_changes || "none", "Filament swaps · its 9 tools swap colours without purging"]
+      : [sm.colour_changes, "Colour changes"]);
     stats.push([`${Math.round(sm.filament_g)} g`, `Filament · ${Math.round(sm.model_g)} g in the model`]);
   } else {
     stats.push(["—", sm && sm.slice_failed ? "Not sliced yet: check it in Bambu Studio" : "Slice check did not run"]);
@@ -486,7 +520,7 @@ function renderRecolour(job) {
   $("#recolourSwatches").innerHTML = cols.map((hex, i) => `
     <div class="rcs"><input type="color" value="${hex}" data-i="${i}"><code>${hex.toUpperCase()}</code>
     ${cols.length > 1 ? `<button data-drop="${i}" title="Drop this colour">✕</button>` : ""}</div>`).join("")
-    + (cols.length < 4 ? `<button class="rcsAdd" id="rcsAdd">+ Add colour</button>` : "");
+    + (cols.length < printerInfo((job.params || {}).printer || "A1 mini 0.4").colours ? `<button class="rcsAdd" id="rcsAdd">+ Add colour</button>` : "");
   $$('#recolourSwatches input[type=color]').forEach((el) => el.addEventListener("input", () => {
     cols[+el.dataset.i] = el.value;
     el.nextElementSibling.textContent = el.value.toUpperCase();
@@ -506,6 +540,13 @@ async function postJson(url, body) {
 }
 
 // ---------------------------------------------------------------- made from a description
+function openLightbox(src, caption) {
+  $("#lightbox img").src = src;
+  $("#lightbox .lbCap").textContent = caption || "";
+  $("#lightbox").hidden = false;
+}
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#lightbox").hidden) $("#lightbox").hidden = true; });
+
 function bestOf(job) {
   const c = job.imagine.candidates;
   return c.length ? c.reduce((b, x, i) => ((x.score ?? -99) > (c[b].score ?? -99) ? i : b), 0) : 0;
@@ -525,7 +566,8 @@ function renderIdea(job) {
     p.style === "realistic" ? "realistic" : "figurine", p.base === false ? "no base" : "",
     (p.refs || []).length ? `${p.refs.length} reference photo${p.refs.length > 1 ? "s" : ""}${p.ref_cutout === false ? "" : " (cut out)"}` : "",
     im.candidates.length ? `${im.candidates.length} pictures` : ""].filter(Boolean).join(" · ");
-  $("#ideaRefs").innerHTML = (p.refs || []).map((r) => `<img src="${fileUrl(job, r)}" alt="" title="Reference photo">`).join("");
+  $("#ideaRefs").innerHTML = (p.refs || []).map((r) => `<img src="${fileUrl(job, r)}" alt="" title="Reference photo (click to enlarge)">`).join("");
+  $$("#ideaRefs img").forEach((el) => el.addEventListener("click", () => openLightbox(el.src, "Reference photo")));
   $("#ideaRefs").hidden = !(p.refs || []).length;
   const sel = choosing ? pickOf(job) : im.chosen;
   const key = JSON.stringify([job.id, im.candidates.map((c) => c.score), sel, im.chosen, choosing]);
@@ -538,13 +580,20 @@ function renderIdea(job) {
       return `<button type="button" class="pick ${i === sel ? (choosing ? "sel" : "chosen") : ""}" data-i="${i}" title="${escapeHtml(why)}">
         <img src="${fileUrl(job, c.file)}" alt="" loading="lazy">
         ${why && c.score < 20 ? `<span class="why">${escapeHtml(why)}</span>` : ""}
-        <span class="sc ${scored && c.score < 12 ? "bad" : ""}">${i === im.chosen ? "used · " : ""}${scored ? `score ${Math.round(c.score)}` : "checking…"}</span></button>`;
+        <span class="sc ${scored && c.score < 12 ? "bad" : ""}">${i === im.chosen ? "used · " : ""}${scored ? `score ${Math.round(c.score)}` : "checking…"}</span>
+        <span class="zoom" data-zoom="${i}" title="Show this picture full size">⤢</span></button>`;
     }).join("") || `<div class="muted">${escapeHtml((job.stages.picture || {}).step || "Waiting for the GPU")}…</div>`;
-    $$("#pickGrid .pick").forEach((b) => b.addEventListener("click", () => {
-      const i = +b.dataset.i;
-      if (job.status === "paused" && job.gate === "picture") { state.pick[job.id] = i; renderIdea(job); }
-      else { $("#lightbox img").src = fileUrl(job, im.candidates[i].file); $("#lightbox .lbCap").textContent = `Picture ${i + 1}`; $("#lightbox").hidden = false; }
-    }));
+    const big = (i) => openLightbox(fileUrl(job, im.candidates[i].file), `Picture ${i + 1}`
+      + (im.candidates[i].score != null ? ` · score ${Math.round(im.candidates[i].score)}` : ""));
+    $$("#pickGrid .pick").forEach((b) => {
+      b.addEventListener("click", (ev) => {
+        const i = +b.dataset.i;
+        if (ev.target.closest(".zoom")) { big(i); return; }          // the corner button: full size, keep the choice
+        if (job.status === "paused" && job.gate === "picture") { state.pick[job.id] = i; renderIdea(job); }
+        else big(i);
+      });
+      b.addEventListener("dblclick", () => big(+b.dataset.i));       // double-click: full size as well
+    });
   }
   const ta = $("#promptText");
   if (document.activeElement !== ta && ta.dataset.job !== `${job.id}:${im.prompt}`) {
@@ -688,6 +737,10 @@ async function pollStatus() {
     setEngine(s.engine);
     $(".splitBox").hidden = !s.split_installed;     // optional feature: only once installed
     state.sideView = !!s.side_view;
+    if (s.printers && !state.printers) {
+      state.printers = s.printers;
+      applyPrinter($("#printerSeg .on").dataset.v);     // the real limits, now that the studio has sent them
+    }
     $("#shapeVec").hidden = !s.vecshape;            // optional: VecShape + Direct3D-V3 once installed
     if (!s.vecshape && $("#shapeVec").classList.contains("on")) {
       $("#shapeVec").classList.remove("on");

@@ -62,7 +62,7 @@ def recolour(painted_3mf, painted_glb, out_dir, name, printer, min_island, palet
     share = np.bincount(labels, weights=area, minlength=len(chosen)) / area.sum()
     rep["palette"] = [{"filament": i + 1, "colour": h, "area_share": round(float(x), 3)}
                       for i, (h, x) in enumerate(zip(palette_hex, share))]
-    tower = cp.place_on_plate(mesh)
+    tower = cp.place_on_plate(mesh, bed=threemf.BED_MM.get(printer, 180.0))
     rep["size_mm"] = [round(float(x), 1) for x in mesh.extents]
     new_painted = out_dir / f"{name}_painted.3mf"
     threemf.write_painted_3mf(new_painted, mesh.vertices, mesh.faces, labels + 1, name)

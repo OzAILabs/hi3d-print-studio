@@ -25,7 +25,21 @@ PRINTERS = {
     "A1 0.4": ("Bambu Lab A1 0.4 nozzle", "0.20mm Standard @BBL A1", "Bambu PLA Basic @BBL A1", 256.0),
     "P1S 0.4": ("Bambu Lab P1S 0.4 nozzle", "0.20mm Standard @BBL X1C", "Bambu PLA Basic @BBL X1C", 256.0),
     "X1C 0.4": ("Bambu Lab X1 Carbon 0.4 nozzle", "0.20mm Standard @BBL X1C", "Bambu PLA Basic @BBL X1C", 256.0),
+    # Nine print tools, each holding its own filament: up to 9 colours without purging between them
+    # (needs Bambu Studio 2.9.1 or later for its presets).
+    "H3C 0.4": ("Bambu Lab H3C 0.4 nozzle", "0.20mm Standard @BBL H3C", "Bambu PLA Basic @BBL H3C", 325.0),
 }
+# Filament colours each printer takes at once (one AMS / AMS lite: 4; the H3C's nine tools: 9).
+MAX_COLOURS = {"A1 mini 0.4": 4, "A1 0.4": 4, "P1S 0.4": 4, "X1C 0.4": 4, "H3C 0.4": 9}
+# The printable plate, mm (the model and prime tower are placed inside a square of the smaller side).
+BED_MM = {"A1 mini 0.4": 180.0, "A1 0.4": 256.0, "P1S 0.4": 256.0, "X1C 0.4": 256.0, "H3C 0.4": 320.0}
+
+
+def printer_installed(printer: str) -> bool:
+    """Whether the installed Bambu Studio has this printer's presets."""
+    machine, process, filament, _ = PRINTERS[printer]
+    return all((PROFILES / kind / f"{name}.json").exists()
+               for kind, name in (("machine", machine), ("process", process), ("filament", filament)))
 
 
 def paint_code(extruder: int) -> str:

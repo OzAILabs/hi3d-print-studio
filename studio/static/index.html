@@ -8,7 +8,7 @@
 <link rel="apple-touch-icon" href="/static/icon-180.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/app.css?v=16">
+<link rel="stylesheet" href="/static/app.css?v=17">
 <script type="module" src="https://cdn.jsdelivr.net/npm/@google/model-viewer@4.0.0/dist/model-viewer.min.js"></script>
 </head>
 <body>
@@ -62,8 +62,11 @@
         <span>Height <em id="heightVal">100 mm</em></span>
         <input id="height" type="range" min="40" max="180" step="5" value="100">
       </div>
+      <div class="field"><span>Printer</span>
+        <div class="seg" id="printerSeg"><button type="button" class="on" data-v="A1 mini 0.4" title="Bambu Lab A1 mini with AMS lite: up to 4 filament colours, 180 mm tall">A1 mini · 4 colours</button><button type="button" data-v="H3C 0.4" title="Bambu Lab H3C: nine print tools, up to 9 filament colours without purging between them, up to 320 mm tall">H3C · up to 9</button></div>
+      </div>
       <div class="field"><span>Filament colours</span>
-        <div class="seg" id="colours"><button type="button">1</button><button type="button">2</button><button type="button">3</button><button type="button" class="on">4</button></div>
+        <div class="seg" id="colours"><button type="button">1</button><button type="button">2</button><button type="button">3</button><button type="button" class="on">4</button><button type="button" hidden>5</button><button type="button" hidden>6</button><button type="button" hidden>7</button><button type="button" hidden>8</button><button type="button" hidden>9</button></div>
       </div>
       <div class="field"><span>Colour quality</span>
         <div class="seg" id="quality"><button type="button" class="on" data-v="best">Best · 25 steps</button><button type="button" data-v="fast">Fast · 4 steps</button></div>
@@ -83,7 +86,7 @@
         <label class="check exp"><input type="checkbox" id="inkClean"><span><b>Clean up cartoon outlines</b><em>for line-art pictures: stops black outlines smudging onto the paint</em></span></label>
       </div>
       <div class="field row"><span>Seed</span><input id="seed" type="text" inputmode="numeric" placeholder="random"></div>
-      <div class="printer">Bambu Lab A1 mini · 0.4 mm · PLA Basic</div>
+      <div class="printer" id="printerNote">Bambu Lab A1 mini · 0.4 mm · PLA Basic</div>
       <button id="go" class="primary" type="submit" disabled>Make it</button>
     </form>
 
@@ -229,6 +232,6 @@
 
 <div id="lightbox" class="lightbox" hidden><img alt=""><div class="lbCap"></div></div>
 <div id="toast" class="toast" hidden></div>
-<script src="/static/app.js?v=26"></script>
+<script src="/static/app.js?v=27"></script>
 </body>
 </html>

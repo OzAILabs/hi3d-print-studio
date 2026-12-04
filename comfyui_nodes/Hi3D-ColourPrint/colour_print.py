@@ -416,6 +416,7 @@ def _paint_families(px, k, seed, fine=16, same_mix=3.0):
     if len(px) > 300_000:
         px = px[np.random.default_rng(seed).choice(len(px), 300_000, replace=False)]
     lab = srgb_to_lab(px)
+    fine = max(fine, 3 * k)               # room for each paint's lit and shadowed shades (9 colours: 27)
     centres = kmeans_lab(lab * SHADE_W, np.full(len(lab), 1.0 / len(lab)), fine, seed) / SHADE_W
     lbl = np.argmin(_shade_dist(lab, centres), 1)
     share = np.bincount(lbl, minlength=fine) / len(lbl)
@@ -526,7 +527,7 @@ def run(vertices, faces, painted_glb, out_dir, name, s: Settings, picture=None) 
     face_rgb = transfer_colours(mesh, painted, s, rep)
     log(f"reducing to {s.colours} filament colours")
     labels, palette = reduce_colours(mesh, face_rgb, s, rep, picture)
-    tower = place_on_plate(mesh)
+    tower = place_on_plate(mesh, bed=threemf.BED_MM.get(s.printer, 180.0))
     res.palette = to_hex(palette)
     painted_3mf = out_dir / f"{name}_painted.3mf"
     threemf.write_painted_3mf(painted_3mf, mesh.vertices, mesh.faces, labels + 1, name)

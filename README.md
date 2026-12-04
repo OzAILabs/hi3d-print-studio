@@ -76,6 +76,11 @@ the dragon is a hand-painted picture. Flat colours print much faster than painte
 - **Stop everything**: one button cancels every job, stops the engine and frees the graphics memory.
 - **Experimental: split into pieces** (optional install, see below): cuts a finished print into 2–8
   closed pieces along its parts, with a peg and matching hole at each joint, as its own Bambu project.
+- **Two printers**: *A1 mini · 4 colours* (AMS lite) or *H3C · up to 9*. The H3C's nine print tools each hold
+  their own filament, so 5–9 colour prints don't purge between colours. The studio remembers your choice; *Describe
+  it* plans as many colours as you pick (with 6 or more, one hue may appear as a light and a dark shade), and
+  *Change filament colours* goes up to the printer's limit. The H3C needs Bambu Studio 2.9.1 or later for its
+  presets; until then the studio says so.
 - **Real print files**: the Hi3D detail mesh is sealed with WTiVo, enclosed hollows (open-bottomed
   busts, shells with windows) are filled solid automatically, colours are reduced to your filament
   count, and Bambu Studio builds and slices the project as a check.
@@ -92,7 +97,7 @@ the dragon is a hand-painted picture. Flat colours print much faster than painte
 | RAM | **32 GB+** (peaks around 33 GB during sealing and the print step) |
 | Disk | ~60 GB (ComfyUI, PyTorch, ~33 GB of models); *Describe it* adds ~29 GB |
 | Software | [Git for Windows](https://git-scm.com/download/win), [Bambu Studio](https://bambulab.com/en/download/studio) |
-| Printer | Bambu Lab A1 mini with AMS lite out of the box (A1, P1S and X1C presets included) |
+| Printer | Bambu Lab A1 mini with AMS lite (up to 4 colours), or **Bambu Lab H3C** (up to 9 colours; needs Bambu Studio 2.9.1+). A1, P1S and X1C presets are included in the print node |
 
 These are for the studio itself. The two optional installs: **Describe it** runs its LLM only while a
 picture is made and stops it before the 3D work, so the numbers above don't change (it uses Qwen3.8-27B on
@@ -121,10 +126,11 @@ It ends with a GPU self-test. Expect 30–60 minutes, mostly downloads. Safe to 
 ## Use
 
 1. Double-click **`Start Hi3D Print Studio.bat`** — the page opens at http://127.0.0.1:7870.
-2. Drop a picture (or paste one with Ctrl+V), or switch to **Describe it** and type an idea. Pick height,
-   filament colours, colour quality (Best = 25 steps, Fast = 4) and whether to stop at the checkpoints.
+2. Drop a picture (or paste one with Ctrl+V), or switch to **Describe it** and type an idea. Pick the printer,
+   height, filament colours, colour quality (Best = 25 steps, Fast = 4) and whether to stop at the checkpoints.
    Click **Make it**.
-3. Watch the stages, previews and 3D models. At a checkpoint, spin the model and decide.
+3. Watch the stages, previews and 3D models. At a checkpoint, spin the model and decide. Click ⤢ on a picture
+   (or double-click it) to see it full size.
 4. When it's done: **Open in Bambu Studio**, turn on supports if it says so, print.
 
 The picture matters most. **[Prompts that print well](docs/PROMPTS.md)** has a modular prompt

@@ -29,6 +29,15 @@ from aiohttp import web
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from stages import SHOT_LABELS, node_stage_for, stage_info, stage_keys, work_for  # noqa: E402
 import imagine  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "comfyui_nodes" / "Hi3D-ColourPrint"))
+import threemf  # noqa: E402  (the print node's printer presets: one list for the node and the studio)
+
+DEFAULT_PRINTER = "A1 mini 0.4"
+
+
+def printer_limits(printer):
+    """(most filament colours, build height mm) for a printer the print node knows."""
+    return threemf.MAX_COLOURS.get(printer, 4), threemf.PRINTERS[printer][3]
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -1265,11 +1274,16 @@ async def api_create(request):
         raise web.HTTPBadRequest(text="No picture")
     if not image and not imagine.available():
         raise web.HTTPBadRequest(text="Making pictures from a description is not installed: run setup/install_imagine.sh")
+    printer = params.get("printer") if params.get("printer") in threemf.PRINTERS else DEFAULT_PRINTER
+    if not threemf.printer_installed(printer):
+        raise web.HTTPBadRequest(text=f"Bambu Studio has no {printer} presets yet: update Bambu Studio "
+                                      "(the H3C needs version 2.9.1 or later)")
+    most, tallest = printer_limits(printer)
     clean = {
         "name": params.get("name", "")[:80],
-        "height_mm": max(30.0, min(180.0, float(params.get("height_mm", 100)))),
-        "colours": max(1, min(4, int(params.get("colours", 4)))),
-        "printer": params.get("printer", "A1 mini 0.4"),
+        "height_mm": max(30.0, min(tallest, float(params.get("height_mm", 100)))),
+        "colours": max(1, min(most, int(params.get("colours", 4)))),
+        "printer": printer,
         "colour_quality": "best" if params.get("colour_quality", "best") == "best" else "fast",
         "shape_model": params.get("shape_model") if params.get("shape_model") in ("pixal3d", "vecshape") else "trellis2",
         "seed": int(params["seed"]) if params.get("seed", "").isdigit() else random.randint(1, 10_000_000),
@@ -1511,9 +1525,10 @@ async def api_recolour(request):
         raise web.HTTPBadRequest(text="Already remaking this print file")
     body = await request.json()
     palette = [str(h) for h in body.get("palette", [])]
-    if not 1 <= len(palette) <= 4 or not all(len(h) == 7 and h[0] == "#" and
-                                            all(c in "0123456789abcdefABCDEF" for c in h[1:]) for h in palette):
-        raise web.HTTPBadRequest(text="Choose 1 to 4 colours")
+    most = printer_limits(job["params"].get("printer", DEFAULT_PRINTER))[0]
+    if not 1 <= len(palette) <= most or not all(len(h) == 7 and h[0] == "#" and
+                                               all(c in "0123456789abcdefABCDEF" for c in h[1:]) for h in palette):
+        raise web.HTTPBadRequest(text=f"Choose 1 to {most} colours")
     painted_3mf = first_painted_3mf(job)
     painted_glb = job.get("outputs", {}).get("painted")
     if not painted_3mf or not painted_3mf.exists() or not painted_glb or not Path(painted_glb).exists():
@@ -1714,6 +1729,10 @@ async def api_status(request):
                               "split_installed": split_installed(),
                               "side_view": imagine.image_model() is not None,
                               "vecshape": vecshape_installed(),
+                              "printers": [{"id": k, "machine": v[0], "height_mm": v[3],
+                                            "colours": threemf.MAX_COLOURS.get(k, 4),
+                                            "installed": threemf.printer_installed(k)}
+                                           for k, v in threemf.PRINTERS.items()],
                               "imagine": {"available": imagine.available(),
                                           "model": imagine.MODEL_NAMES.get(imagine.image_model())}})
 

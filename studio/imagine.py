@@ -69,7 +69,7 @@ def available():
     return llm_installed() and image_model() is not None
 
 
-WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five"}
+WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine"}
 MODEL_NAMES = {"flux3": "FLUX 3 Image Klein", "flux2": "FLUX.2 Klein 9B"}
 
 
@@ -94,7 +94,7 @@ Rules for a printable figure:
 - One single character or object. No second figure, no pet beside it, no scenery.
 - Solid and printable: no capes, no flowing cloth, no hair or clothes that flare out, no flags or banners, no loose chains, no thin spikes. STYLE figurine: compact and chunky, no thin or spindly parts. STYLE realistic: thin real parts (spokes, cables, rails, straps) are kept but made a little thicker and solid. Props are short and thick and rest on the base or ground, or are pressed against the body.
 - Hair is one solid sculpted shape. Glasses have thick frames sculpted onto the face. Hats sit close to the head.
-- Exactly N colours, each a clearly different hue: never two shades of the same colour (not two greens, not two browns, not black and dark grey, not white and cream). Every visible part, including skin, hair, eyes, clothes, props and the base, is painted in one of the N colours. If a part needs a colour you have no room for, give it one of the N colours already used.
+- Exactly N colours, each a clearly different hue: never two shades of the same colour (not two greens, not two browns, not black and dark grey, not white and cream). Only when N is 6 or more, one hue may be used twice as one clearly light and one clearly dark shade (such as sky blue and navy, or light green and dark green); never three of one hue. Every visible part, including skin, hair, eyes, clothes, props and the base, is painted in one of the N colours. If a part needs a colour you have no room for, give it one of the N colours already used.
 - No text, logos, numbers, patterns or stripes.
 - Real people are shown respectfully: a friendly caricature (STYLE figurine) or a realistic likeness (STYLE realistic). Never mocking, never violent.
 """
@@ -451,14 +451,34 @@ def colour_family(colour, where=""):
     return None
 
 
+LIGHT_SHADE = r"light|pale|pastel|baby|sky|bright|lemon|mint|lime|cream"
+DARK_SHADE = r"dark|deep|navy|forest|maroon|burgundy|chocolate|charcoal|olive|midnight|plum|indigo"
+
+
 def colour_problem(slots):
-    """Why the colours won't print as separate filaments, or ''."""
-    fams = [colour_family(c["colour"], c["where"]) for c in slots["colours"]]
+    """Why the colours won't print as separate filaments, or ''.
+
+    Up to 5 colours each must be its own colour family. With 6 or more (the H3C takes 9) one family
+    may appear twice, as one clearly light and one clearly dark shade, which the print step keeps apart."""
+    many = len(slots["colours"]) >= 6
     seen = {}
-    for c, f in zip(slots["colours"], fams):
-        if f and f in seen:
-            return f"{seen[f]} and {c['colour']} are the same colour family and would print as one filament; use clearly different hues"
-        if f:
+    for c in slots["colours"]:
+        f = colour_family(c["colour"], c["where"])
+        if not f:
+            continue
+        if f in seen:
+            first = seen[f]
+            pair = isinstance(first, tuple)
+            a, b = (first[0] if pair else first).lower(), c["colour"].lower()
+            light_dark = ((re.search(LIGHT_SHADE, a) and re.search(DARK_SHADE, b))
+                          or (re.search(DARK_SHADE, a) and re.search(LIGHT_SHADE, b)))
+            if not many or pair or not light_dark:
+                name = first[0] if isinstance(first, tuple) else first
+                return (f"{name} and {c['colour']} are the same colour family and would print as one filament; "
+                        + ("use clearly different hues, or one clearly light and one clearly dark shade"
+                           if many else "use clearly different hues"))
+            seen[f] = (first, c["colour"])         # a light/dark pair: no third of this family
+        else:
             seen[f] = c["colour"]
     return ""
 
