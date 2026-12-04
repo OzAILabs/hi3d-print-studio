@@ -1,6 +1,6 @@
 """Hero render of a GLB with Blender: transparent background, soft studio light.
 
-blender -b --factory-startup -P tools/hero_render.py -- <model.glb> <out.png> [size] [azimuth_deg] [elevation_deg]
+blender -b --factory-startup -P tools/hero_render.py -- <model.glb> <out.png> [size] [azimuth_deg] [elevation_deg] [exposure]
 Azimuth 0 = the model's front. Works for textured, vertex-coloured and plain meshes.
 """
 import math
@@ -14,6 +14,7 @@ src, out = a[0], a[1]
 size = int(a[2]) if len(a) > 2 else 1200
 azim = float(a[3]) if len(a) > 3 else -25.0
 elev = float(a[4]) if len(a) > 4 else 8.0
+exposure = float(a[5]) if len(a) > 5 else 0.0      # e.g. -1.5 for plain grey clay (the lights suit painted models)
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=src)
@@ -54,6 +55,7 @@ engines = [e.identifier for e in bpy.types.RenderSettings.bl_rna.properties["eng
 sc.render.engine = "BLENDER_EEVEE_NEXT" if "BLENDER_EEVEE_NEXT" in engines else "BLENDER_EEVEE"
 sc.render.resolution_x = sc.render.resolution_y = size
 sc.render.film_transparent = True
+sc.view_settings.exposure = exposure
 sc.view_settings.view_transform = "AgX" if "AgX" in [i.identifier for i in bpy.types.ColorManagedViewSettings.bl_rna.properties["view_transform"].enum_items] else "Standard"
 w = bpy.data.worlds.new("w")
 w.use_nodes = True

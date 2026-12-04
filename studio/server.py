@@ -27,7 +27,7 @@ from aiohttp import web
 
 # The embedded Python's ._pth file leaves the script folder off sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from stages import NODE_STAGE, SHOT_LABELS, STAGE_NODES, STAGE_SECONDS, STAGES, WORK  # noqa: E402
+from stages import SHOT_LABELS, node_stage_for, stage_info, stage_keys, work_for  # noqa: E402
 import imagine  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
@@ -98,7 +98,7 @@ def save_job(job):
 
 
 def shape_name(job):
-    return "Pixal3D" if job.get("params", {}).get("shape_model") == "pixal3d" else "TRELLIS.2"
+    return {"pixal3d": "Pixal3D", "vecshape": "VecShape"}.get(job.get("params", {}).get("shape_model"), "TRELLIS.2")
 
 
 # Shape depth (thinnest / middle side, from webmodel.py) below these reads as a slab / as shallow.
@@ -206,8 +206,8 @@ async def collect_finished(app, job):
             await phase_done(app, job)          # a checkpoint phase: pause, don't finish
             return True
         if ok:
-            for key in WORK:
-                job["_done_nodes"] |= WORK[key]
+            for nodes in work(job).values():
+                job["_done_nodes"] |= nodes
         recompute_stages(job, time.time())
         await finish(app, job, ok=ok)
         return True
@@ -220,8 +220,8 @@ async def collect_finished(app, job):
     for nid in ("902", "407", "386"):
         await on_output(app, job, nid, {})
     await on_output(app, job, "901", {"text": [report_text]})
-    for key in WORK:
-        job["_done_nodes"] |= WORK[key]
+    for nodes in work(job).values():
+        job["_done_nodes"] |= nodes
     recompute_stages(job, time.time())
     await finish(app, job, ok=True)
     return True
@@ -305,6 +305,8 @@ async def ensure_engine(app):
     engine.update(state="starting", detail="Starting the ComfyUI engine (about 20 s)")
     await broadcast_engine()
     env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
+    # Models some nodes fetch through Hugging Face (e.g. VecShape's DINOv2) land on this drive, not C:
+    env.setdefault("HF_HUB_CACHE", str(ROOT / "llm" / ".hf_home" / "hub"))
     logf = open(HERE / "comfyui.log", "ab")
     # --cache-ram 6 8 (a safeguard): drop cached results only when free RAM is really short (6 GB for ones in use,
     # 8 GB for idle ones). The default idle target is ALL of the RAM (it counts physical RAM only), so
@@ -362,11 +364,25 @@ def stage_state(job, key):
     return job["stages"][key]
 
 
+def model_of(job):
+    return job.get("params", {}).get("shape_model", "trellis2")
+
+
+def work(job):
+    """The work nodes of each stage this job runs (stages.WORK, or the VecShape path's)."""
+    return work_for(model_of(job))
+
+
+def keys(job):
+    """This job's stages in run order (the VecShape path has no Hi3D 512 stage)."""
+    return [k for k in stage_keys(model_of(job)) if k in job["stages"]]
+
+
 def update_progress(job):
     """Overall fraction and ETA from stage weights, scaled by how fast this run goes."""
     done_w = total_w = 0.0
     expected_done = actual_done = 0.0
-    for key, *_ in STAGES:
+    for key in keys(job):
         w = job["_weights"][key]
         st = stage_state(job, key)
         total_w += w
@@ -401,9 +417,9 @@ async def on_comfy(app, ev):
         rerun = set(job.get("_prompt_nodes") or []) - cached
         job["_done_nodes"] = (job["_done_nodes"] - rerun) | cached
         job["_cached_nodes"] = cached
-        for key, *_ in STAGES:
+        for key in keys(job):
             st = stage_state(job, key)
-            if WORK[key] & rerun and st["state"] in ("done", "cached"):
+            if work(job)[key] & rerun and st["state"] in ("done", "cached"):
                 st.update(state="pending", fraction=0.0)
                 for k in ("seconds", "started", "step"):
                     st.pop(k, None)
@@ -419,8 +435,8 @@ async def on_comfy(app, ev):
         job["_current_node"] = nid
     elif kind == "progress":
         nid = str(data.get("node"))
-        key = NODE_STAGE.get(nid)
-        if key and data.get("max") and nid in WORK[key]:
+        key = node_stage_for(model_of(job)).get(nid)
+        if key and data.get("max") and nid in work(job)[key]:
             job["_node_frac"] = (nid, data["value"] / data["max"])
             count_steps(job, key, nid, int(data["value"]), int(data["max"]))
     elif kind == "executed":
@@ -496,37 +512,37 @@ def recompute_stages(job, now):
     done, current = job["_done_nodes"], job.get("_current_node")
     cached = job.get("_cached_nodes", set())
     node_frac = job.get("_node_frac")
-    for key, *_ in STAGES:
-        st, work = stage_state(job, key), WORK[key]
-        finished = work & done
-        if work <= done:
+    work_of, order = work(job), keys(job)
+    for key in order:
+        st, nodes = stage_state(job, key), work_of[key]
+        finished = nodes & done
+        if nodes <= done:
             if st["state"] not in ("done", "cached"):
-                if work <= cached:
+                if nodes <= cached:
                     st.update(state="cached", fraction=1.0)
                 else:
                     st.update(state="done", fraction=1.0, seconds=round(now - st.get("started", now), 1))
                     st.pop("step", None)
                     learn_steps(job, key)
             continue
-        if finished or current in work:
+        if finished or current in nodes:
             if st["state"] == "pending":
                 st.update(state="running", started=now)
-            frac = len(finished) / len(work)
-            if node_frac and node_frac[0] in work and node_frac[0] not in done:
-                frac += node_frac[1] / len(work)
+            frac = len(finished) / len(nodes)
+            if node_frac and node_frac[0] in nodes and node_frac[0] not in done:
+                frac += node_frac[1] / len(nodes)
             st["fraction"] = max(st.get("fraction", 0.0), min(0.99, frac))
             job["current_stage"] = key
-    keys = [key for key, *_ in STAGES]
-    started = [i for i, key in enumerate(keys) if stage_state(job, key)["state"] in ("running", "done", "cached")]
+    started = [i for i, key in enumerate(order) if stage_state(job, key)["state"] in ("running", "done", "cached")]
     if started:
-        last = max(i for i in started if stage_state(job, keys[i])["state"] != "pending")
-        for key in keys[:last]:
+        last = max(i for i in started if stage_state(job, order[i])["state"] != "pending")
+        for key in order[:last]:
             st = stage_state(job, key)
             if st["state"] == "running":
                 st.update(state="done", fraction=1.0, seconds=round(now - st.get("started", now), 1))
                 st.pop("step", None)
-        if stage_state(job, keys[last])["state"] == "running":
-            job["current_stage"] = keys[last]
+        if stage_state(job, order[last])["state"] == "running":
+            job["current_stage"] = order[last]
 
 
 async def on_output(app, job, nid, output):
@@ -547,10 +563,10 @@ async def on_output(app, job, nid, output):
         name = f"shot_{len(job['shots']):02d}_{nid}{Path(img['filename']).suffix or '.png'}"
         (job_dir(job["id"]) / "shots").mkdir(exist_ok=True)
         (job_dir(job["id"]) / "shots" / name).write_bytes(data)
-        job["shots"].append({"label": label, "file": f"shots/{name}", "stage": NODE_STAGE.get(nid), "t": time.time()})
+        job["shots"].append({"label": label, "file": f"shots/{name}", "stage": node_stage_for(model_of(job)).get(nid), "t": time.time()})
     # 3D results
     out_dir = COMFY_OUT / "studio" / job["id"]
-    model_nodes = {"902": ("coarse", f"Shape ({shape_name(job)})"), "407": ("detail", "Hi3D detail"),
+    model_nodes = {"902": ("coarse", f"Shape ({shape_name(job)})"), "407": ("detail", "Direct3D-V3 detail" if model_of(job) == "vecshape" else "Hi3D detail"),
                    "386": ("painted", "Painted (UltraTex)")}
     if nid in model_nodes:
         key, label = model_nodes[nid]
@@ -636,7 +652,8 @@ async def phase_done(app, job):
     now = time.time()
     upto = {"shape": ["cutout", "shape"], "detail": ["cutout", "shape", "prep", "hi3d512", "hi3d1024"]}[phase]
     for key in upto:                       # everything this phase ran is finished, by definition
-        job["_done_nodes"] |= WORK[key]
+        if key in job["stages"]:
+            job["_done_nodes"] |= work(job)[key]
     recompute_stages(job, now)
     job["status"] = "paused"
     job["gate"] = phase
@@ -649,7 +666,7 @@ async def phase_done(app, job):
 
 async def finish(app, job, ok, status=None):
     now = time.time()
-    for key, *_ in STAGES:
+    for key in keys(job):
         st = stage_state(job, key)
         if st["state"] == "running":
             st.update(state="done" if ok else "failed", seconds=round(now - st.get("started", now), 1))
@@ -695,10 +712,12 @@ def reset_gate(job, gate_name, new_seeds=True):
         for nid in gate["seeds"]:
             job["seeds"][nid] = random.randint(1, 10_000_000)
     for key in gate["reset"]:
+        if key not in job["stages"]:
+            continue
         job["stages"][key].update(state="pending", fraction=0.0)
         for k in ("seconds", "step", "started"):
             job["stages"][key].pop(k, None)
-        job["_done_nodes"] -= WORK[key]
+        job["_done_nodes"] -= work(job)[key]
     job["models"].pop(gate["model"], None)
     if gate["model"] == "coarse":
         job.pop("shape_check", None)
@@ -776,7 +795,7 @@ async def rerun_print(app, job):
             st.update(state="pending", fraction=0.0)
             for k in ("seconds", "step", "started"):
                 st.pop(k, None)
-            job["_done_nodes"] -= WORK.get(key, set())
+            job["_done_nodes"] -= work(job).get(key, set())
     job["finished"] = None
     await submit_phase(app, job, "full")
 
@@ -832,6 +851,8 @@ def build_prompt(job, image_name, phase="full"):
         p["916"] = {"class_type": "PreviewImage", "inputs": {"images": ["912", 0]}}
         p["314"]["inputs"]["on_true"] = ["914", 0]
         p["315"]["inputs"]["on_true"] = ["915", 0]
+    if s["shape_model"] == "vecshape":
+        p = vecshape_nodes(p, job)
     if phase == "full":
         return p
     # Only what this checkpoint (and the ones before it) needs.
@@ -841,6 +862,73 @@ def build_prompt(job, image_name, phase="full"):
     if "916" in p:
         outputs.append("916")
     keep, stack = set(), list(outputs)
+    while stack:
+        nid = stack.pop()
+        if nid in keep:
+            continue
+        keep.add(nid)
+        stack += [v[0] for v in p[nid]["inputs"].values() if isinstance(v, list) and len(v) == 2]
+    return {nid: node for nid, node in p.items() if nid in keep}
+
+
+def vecshape_installed():
+    """VecShape + Direct3D-V3 needs both node packs, their models, and FLUX 3 for the clay picture."""
+    nodes = ROOT / "ComfyUI_py312" / "ComfyUI" / "custom_nodes"
+    return ((ROOT / "ComfyUI_py312" / "ComfyUI" / "models" / "VecShape_int8").is_dir()
+            and (nodes / "VecShape-ComfyUI-nodes").is_dir()
+            and (nodes / "ComfyUI-Direct3D-V3" / "models" / "Direct3D-V3").is_dir()
+            and (nodes / "ComfyUI-Direct3D-V3" / ".runtime").is_dir()
+            and imagine.image_model() == "flux3")
+
+
+def vecshape_nodes(p, job):
+    """The "VecShape + Direct3D-V3" shape model (PixelArtistry's chain; tools/detail_ab.py path D).
+
+    VecShape builds the shape from the picture (cut out by the studio's own mask), FLUX 3 redraws the
+    picture as grey clay, and Direct3D-V3 refines the shape at 1536 guided by the clay picture. Its
+    result takes the place of Hi3D's (node 403): the seal, paint and print stages don't change.
+    In the A/B test (2026-12-04) it gave the sharpest, cleanest surfaces and the only real 3D figure
+    from a flat cartoon, but it makes up the parts the picture doesn't show."""
+    seeds = job["seeds"]
+    p["920"] = {"class_type": "VecShapeModelLoader", "inputs": {
+        "model": "VecShape_int8", "dit_attention": "auto", "decoder_attention": "auto",
+        "dit_matmul": "fp16_accum", "decoder_matmul": "fp16_accum", "dinov2": "facebook/dinov2-large"}}
+    p["921"] = {"class_type": "VecShapeSampler", "inputs": {
+        "vecshape_model": ["920", 0], "image": ["122", 0], "mask": ["248", 0], "seed": seeds["3"], "steps": 50,
+        "guidance_scale": 5.0, "num_latents": 4096, "mask_mode": "foreground is white (RemoveBackground)",
+        "keep_on_gpu": False}}
+    p["922"] = {"class_type": "VecShapeDecode", "inputs": {
+        "vecshape_model": ["920", 0], "latents": ["921", 0], "resolution": 512, "chunk_size": 32768,
+        "band_width": 0.95, "marching_cubes": "auto", "keep_on_gpu": False}}
+    # the clay picture: FLUX 3 edits the picture (imagine.edit_graph, its ids prefixed with 93)
+    clay = imagine.edit_graph(imagine.CLAY_PROMPT, ["(the picture)"], seeds["399"], "", model="flux3",
+                              size_from_ref=True)
+    ids = {k: f"93{k}" for k in clay if k != "r0"}
+    for k, node in clay.items():
+        if k in ("r0", "6", "9"):           # the picture comes from 122; the size from the picture
+            continue
+        inputs = {}
+        for name, v in node["inputs"].items():
+            if isinstance(v, list) and len(v) == 2 and isinstance(v[0], str):
+                v = ["122", 0] if v[0] == "r0" else [ids[v[0]], v[1]]
+            inputs[name] = v
+        p[ids[k]] = {"class_type": node["class_type"], "inputs": inputs}
+    p["939"] = {"class_type": "PreviewImage", "inputs": {"images": ["938", 0]}}
+    p["941"] = {"class_type": "RemoveBackground", "inputs": {"bg_removal_model": ["193", 0], "image": ["938", 0]}}
+    p["942"] = {"class_type": "Direct3DV3Refine", "inputs": {
+        "mesh": ["922", 0], "image": ["938", 0], "mask": ["941", 0], "resolution": 1536,
+        "start_from": "same as resolution", "steps": 16, "guidance": 4.0, "seed": seeds["402"], "speed": "lossless",
+        "max_tokens": 150000, "fit_large_meshes": True, "sharp_edges": False, "save_file": False,
+        "file_format": "glb", "filename_prefix": "Direct3D-V3", "guidance_method": "cfg",
+        "skip_guidance_last_steps": 0}}
+    p["902"]["inputs"]["mesh"] = ["922", 0]      # the shape checkpoint shows VecShape's shape
+    p["407"]["inputs"]["mesh"] = ["942", 0]      # the detail checkpoint shows Direct3D-V3's
+    p["900"]["inputs"]["mesh"] = ["942", 0]
+    p["903"]["inputs"]["mesh"] = ["942", 0]
+    # keep only what the outputs need (TRELLIS.2, the clean-up and Hi3D drop out)
+    outputs = {"SaveGLB", "PreviewImage", "SaveImage", "Preview3DAdvanced", "Save3DAdvanced", "Hi3DColourPrint3MF"}
+    stack = [n for n in p if p[n]["class_type"] in outputs and n != "246"]     # (246: TRELLIS.2's preview)
+    keep = set()
     while stack:
         nid = stack.pop()
         if nid in keep:
@@ -918,7 +1006,8 @@ def new_job(params, image_bytes, filename):
     ext = Path(filename).suffix.lower() if Path(filename).suffix.lower() in (".png", ".jpg", ".jpeg", ".webp") else ".png"
     if image_bytes is not None:
         (d / f"input{ext}").write_bytes(image_bytes)
-    weights = dict(STAGE_SECONDS)
+    info = stage_info(params["shape_model"])
+    weights = {key: secs for key, _, _, secs in info}
     if params["colour_quality"] != "best":
         weights["paint"] = 300
     job = {
@@ -927,9 +1016,8 @@ def new_job(params, image_bytes, filename):
         "progress": 0.0,
         "eta_seconds": None, "current_stage": None, "error": None, "shots": [], "models": {},
         "outputs": {}, "summary": None, "project": None,
-        "stages": {key: {"state": "pending", "fraction": 0.0, "title": title,
-                         "description": desc.replace("TRELLIS.2", "Pixal3D") if params["shape_model"] == "pixal3d" else desc}
-                   for key, title, desc, _, _ in STAGES},
+        "stages": {key: {"state": "pending", "fraction": 0.0, "title": title, "description": desc}
+                   for key, title, desc, _ in info},
         "_weights": weights, "_done_nodes": set(), "_current_node": None,
         "seeds": {nid: params["seed"] + int(nid) for nid in SEED_INPUTS},
         "phase": None, "gate": None,
@@ -1183,7 +1271,7 @@ async def api_create(request):
         "colours": max(1, min(4, int(params.get("colours", 4)))),
         "printer": params.get("printer", "A1 mini 0.4"),
         "colour_quality": "best" if params.get("colour_quality", "best") == "best" else "fast",
-        "shape_model": "pixal3d" if params.get("shape_model") == "pixal3d" else "trellis2",
+        "shape_model": params.get("shape_model") if params.get("shape_model") in ("pixal3d", "vecshape") else "trellis2",
         "seed": int(params["seed"]) if params.get("seed", "").isdigit() else random.randint(1, 10_000_000),
         "gates": [g for g in GATE_ORDER if params.get(f"gate_{g}", "1") == "1"]
                  + (["picture"] if not image and params.get("gate_picture", "1") == "1" else []),
@@ -1196,6 +1284,8 @@ async def api_create(request):
         clean["ref_cutout"] = params.get("ref_cutout", "1") == "1"
         clean["style"] = "realistic" if params.get("style") == "realistic" else "figurine"
         clean["base"] = params.get("base", "1") == "1"
+    if clean["shape_model"] == "vecshape" and not vecshape_installed():
+        raise web.HTTPBadRequest(text="VecShape + Direct3D-V3 is not installed (it also needs FLUX 3 Image Klein)")
     job, image_path = new_job(clean, image, "idea.png" if not image else filename)
     if not image and refs:                     # reference photos of the subject (up to 3)
         (job_dir(job["id"]) / "refs").mkdir(exist_ok=True)
@@ -1623,6 +1713,7 @@ async def api_status(request):
     return web.json_response({"engine": {k: v for k, v in engine.items() if k != "process"}, "gpu": gpu,
                               "split_installed": split_installed(),
                               "side_view": imagine.image_model() is not None,
+                              "vecshape": vecshape_installed(),
                               "imagine": {"available": imagine.available(),
                                           "model": imagine.MODEL_NAMES.get(imagine.image_model())}})
 

@@ -241,7 +241,7 @@ function render() {
   chip.textContent = statusText[job.status] || job.status;
   const p = job.params || {};
   $("#jobMeta").textContent = [`${p.height_mm} mm`, `${p.colours} colours`, p.colour_quality === "best" ? "best colour" : "fast colour",
-    p.shape_model === "pixal3d" ? "Pixal3D" : "TRELLIS.2", `seed ${p.seed}`, fmtDate(job.created),
+    shapeModelName(p.shape_model), `seed ${p.seed}`, fmtDate(job.created),
     ...(p.ink_cleanup ? ["outlines cleaned"] : []), ...(p.idea ? ["from a description"] : []), ...(job.side_view ? ["shape rescued with a side view"] : []), ...(p.batch ? ["batch"] : [])].join(" · ");
   const pct = Math.round((job.progress || 0) * 100);
   const bar = $("#jobBar");
@@ -291,6 +291,10 @@ function render() {
   });
 }
 
+function shapeModelName(m) {
+  return { pixal3d: "Pixal3D", vecshape: "VecShape + Direct3D-V3" }[m] || "TRELLIS.2";
+}
+
 // The shape model's name, for jobs made before the studio labelled Pixal3D runs correctly.
 function shapeName(job, text) {
   return (job.params || {}).shape_model === "pixal3d" ? String(text).replace("TRELLIS.2", "Pixal3D") : text;
@@ -301,7 +305,7 @@ function slabText(job) {
   const c = job.shape_check;
   if (!c || c.level === "ok") return null;
   const pct = Math.round(c.depth * 100);
-  const pixal = (job.params || {}).shape_model === "pixal3d";
+  const pixal = ["pixal3d", "vecshape"].includes((job.params || {}).shape_model);
   const fix = pixal ? "Try another for a new seed."
     : job.side_view ? "This already used a side view; try another for a new seed, or start again with Pixal3D."
     : state.sideView ? "Try with a side view: FLUX draws the figure from the side and the shape is built from both (best fix for flat cartoons)."
@@ -322,7 +326,7 @@ function renderGate(job) {
   const slab = job.gate === "shape" ? slabText(job) : null;
   $("#gateWarn").hidden = !slab;
   if (slab) { $("#gateWarn").className = `gateWarn ${slab.cls}`; $("#gateWarn").textContent = slab.text; }
-  $("#gateSide").hidden = !(job.gate === "shape" && slab && state.sideView && (job.params || {}).shape_model !== "pixal3d");
+  $("#gateSide").hidden = !(job.gate === "shape" && slab && state.sideView && (job.params || {}).shape_model === "trellis2");
   $("#gateGo").textContent = job.gate === "picture" ? "Use this picture" : "Looks good, continue";
   $("#gateRetry").textContent = job.gate === "picture" ? "Draw 4 more" : "Try another";
   if (!model) { ["#gateGo", "#gateRetry", "#gateStop"].forEach((s) => ($(s).disabled = false)); return; }
@@ -684,6 +688,11 @@ async function pollStatus() {
     setEngine(s.engine);
     $(".splitBox").hidden = !s.split_installed;     // optional feature: only once installed
     state.sideView = !!s.side_view;
+    $("#shapeVec").hidden = !s.vecshape;            // optional: VecShape + Direct3D-V3 once installed
+    if (!s.vecshape && $("#shapeVec").classList.contains("on")) {
+      $("#shapeVec").classList.remove("on");
+      $('#shape [data-v="trellis2"]').classList.add("on");
+    }
     const im = s.imagine || {};
     $("#source").hidden = !im.available;             // describe-it needs the LLM and a picture model
     if (im.model) $("#ideaModel").textContent = im.model;

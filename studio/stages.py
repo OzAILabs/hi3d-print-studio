@@ -41,6 +41,52 @@ NODE_STAGE = {str(n): key for key, _, _, nodes, _ in STAGES for n in nodes}
 STAGE_NODES = {key: {str(n) for n in nodes} for key, _, _, nodes, _ in STAGES}
 STAGE_SECONDS = {key: secs for key, _, _, _, secs in STAGES}
 
+# The "VecShape + Direct3D-V3" shape model (PixelArtistry's chain, tools/detail_ab.py path D):
+# VecShape builds the shape, FLUX 3 redraws the picture as grey clay, Direct3D-V3 adds the detail
+# at 1536 guided by the clay picture. It replaces the shape, clean-up and both Hi3D stages; the
+# seal, paint and print stages are the same. Node ids: see server.vecshape_nodes.
+# typical seconds measured on Lincoln and the orc at the GPU's 55 W power cap (2026-12-04)
+VECSHAPE = {
+    # key: (title, description, nodes, work nodes, typical seconds)
+    "shape": ("Shape", "VecShape builds the 3D shape", {920, 921, 922, 902}, {921, 922, 902}, 150),
+    "prep": ("Clay picture", "FLUX 3 redraws the picture as grey clay to guide the detail",
+             {931, 932, 933, 934, 935, 937, 938, 939, 9310}, {937, 938}, 45),
+    "hi3d1024": ("Direct3D-V3", "Sharp detail at 1536", {941, 942, 407}, {942, 407}, 450),
+}
+VECSHAPE_SKIP = {"hi3d512"}
+
+_VEC_NODE_STAGE = {**{n: k for n, k in NODE_STAGE.items() if k not in VECSHAPE and k not in VECSHAPE_SKIP},
+                   **{str(n): key for key, (_, _, nodes, _, _) in VECSHAPE.items() for n in nodes}}
+_VEC_WORK = {**{k: v for k, v in WORK.items() if k not in VECSHAPE_SKIP},
+             **{key: {str(n) for n in work} for key, (_, _, _, work, _) in VECSHAPE.items()}}
+
+
+def stage_keys(model):
+    return [key for key, *_ in STAGES if not (model == "vecshape" and key in VECSHAPE_SKIP)]
+
+
+def work_for(model):
+    """Each stage's work nodes for a job using this shape model."""
+    return _VEC_WORK if model == "vecshape" else WORK
+
+
+def node_stage_for(model):
+    return _VEC_NODE_STAGE if model == "vecshape" else NODE_STAGE
+
+
+def stage_info(model):
+    """(key, title, description, typical seconds) of each stage a job with this shape model runs."""
+    out = []
+    for key, title, desc, _, secs in STAGES:
+        if model == "vecshape" and key in VECSHAPE_SKIP:
+            continue
+        if model == "vecshape" and key in VECSHAPE:
+            title, desc, _, _, secs = VECSHAPE[key]
+        elif model == "pixal3d":
+            desc = desc.replace("TRELLIS.2", "Pixal3D")
+        out.append((key, title, desc, secs))
+    return out
+
 SHOT_LABELS = {
     "302": "Cut-out",
     "303": "Mask",
@@ -51,4 +97,5 @@ SHOT_LABELS = {
     "373": "Painting setup: mask",
     "906": "Outlines cleaned (experimental)",
     "916": "Side view (drawn by FLUX to rescue a flat shape)",
+    "939": "Clay picture (FLUX 3, guides Direct3D-V3)",
 }

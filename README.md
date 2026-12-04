@@ -59,6 +59,10 @@ the dragon is a hand-painted picture. Flat colours print much faster than painte
   TRELLIS.2 builds the shape again from both views — by itself in unattended runs, or with *Try with a side
   view* at the shape checkpoint (in a test, a slab of depth 0.10 came back at 0.46; shapes that were already
   fine don't change much, so it is only used for slabs). Needs a FLUX model (see *Describe it*).
+- **Optional sharp-detail path, *VecShape + D3D*** (optional install, [see below](#optional-vecshape--direct3d-v3)):
+  VecShape builds the shape, FLUX 3 redraws the picture as grey clay, and Direct3D-V3 adds the detail at
+  1536 instead of Hi3D. The sharpest, cleanest surfaces, and it turns flat cartoons into real 3D figures, but it
+  makes up the parts the picture doesn't show.
 - **Unattended runs recover**: a job whose work is lost with an engine restart runs that step again, a print
   step that runs out of RAM is retried with the models unloaded, and pictures being made carry on after a
   studio restart.
@@ -92,7 +96,8 @@ the dragon is a hand-painted picture. Flat colours print much faster than painte
 
 These are for the studio itself. The two optional installs: **Describe it** runs its LLM only while a
 picture is made and stops it before the 3D work, so the numbers above don't change (it uses Qwen3.8-27B on
-cards with 20 GB+, Qwen3.5-9B below). The experimental **Split into pieces** is off and hidden unless you
+cards with 20 GB+, Qwen3.5-9B below). **VecShape + D3D** adds about 13 GB on disk and runs within the same
+24 GB. The experimental **Split into pieces** is off and hidden unless you
 install it, and only then needs a 24 GB card (see [Experimental: split into pieces](#experimental-split-into-pieces)).
 
 ## Install
@@ -153,6 +158,9 @@ colours, as these prompts ask for), so ask for exactly as many colours as you ha
 | Painting | ~4 min | UltraTex paints colour from your picture, all the way round |
 | Print file | ~2.5 min | hollows filled, colours copied, reduced to filaments, Bambu slice check |
 
+With the optional **VecShape + D3D** shape model, *Shape*, *Clay picture* (FLUX 3, ~45 s) and *Direct3D-V3*
+(~5 min) take the place of the shape, clean-up and both Hi3D stages; the rest is the same.
+
 The studio (`studio/`) is a small aiohttp server that runs ComfyUI hidden in the background and
 drives the workflow through its API; the browser gets live state over Server-Sent Events. The
 print step is a ComfyUI node in `comfyui_nodes/Hi3D-ColourPrint/`.
@@ -206,6 +214,39 @@ the token. FLUX 3
 Image Klein uses the FLUX Kommunity License: free for non-commercial use and for businesses under
 US$5M revenue.
 
+## Optional: VecShape + Direct3D-V3
+
+![Bunny from a flat cartoon: today's path (top) comes out as a 7 mm cut-out; VecShape + Direct3D-V3 (bottom) as a real figure](docs/images/vecshape_bunny.jpg)
+
+A third choice under **Shape model**, after TRELLIS.2 and Pixal3D, built on
+[PixelArtistry's Direct3D-V3 workflow](https://github.com/pixelartistry/PixelArtistry-Direct3D-V3) and
+[MostAadTech's](https://github.com/Mstafa-awad) low-VRAM nodes:
+
+1. **VecShape** (DreamTech) builds the shape from the picture.
+2. **FLUX 3** redraws the picture as an untextured grey clay sculpture, so the next step sees the relief without
+   painted-on detail.
+3. **Direct3D-V3** (DreamTech) refines the shape at 1536, guided by the clay picture.
+
+Sealing, painting and the print file are the same as always. In a test on five figures (frog, orc, dragon,
+Lincoln, bunny), against today's path:
+
+- **Better:** the sharpest and cleanest surfaces of everything tried (faces, hair, belts and scales), and the only
+  path that turned a flat cartoon into a real figure (the bunny: 24 mm deep instead of a 7 mm cut-out).
+- **Worse:** VecShape makes up what the picture doesn't show: it added a tail to the frog, redesigned the orc's
+  back armour and cut the dragon bust flat at the back. The painted backs are guesswork too, and fine painted
+  details (Lincoln's pupils) came out weaker in the print colours.
+- **Slower:** about twice as long as Hi3D on big, detailed figures; about the same on simple ones.
+
+Direct3D-V3 on TRELLIS.2's shape (without VecShape) was tested as well and left torn patches on the backs, so it
+isn't offered. It needs FLUX 3 Image Klein (see *Describe it*) and a separate install (about 13 GB, and 17 GB
+downloaded for a while):
+
+```bash
+bash setup/install_vecshape.sh
+```
+
+The choice stays hidden until it is installed.
+
 ## Experimental: split into pieces
 
 Finished prints have a **Split into pieces** section. It finds the model's parts with Tencent's
@@ -245,6 +286,7 @@ The code in this repository is MIT-licensed. Hi3D Print Studio downloads and run
 - **MostAadTech**: WTiVo, LODTailor, Bake Forger, Fast Merge, Memory Cleaner and the low-VRAM **UltraTex** nodes.
 - **UltraTex** (SIGGRAPH Asia 2026) on **FLUX.2 Klein base 9B** by Black Forest Labs — **FLUX Non-Commercial License v2.1**: the painting step is for non-commercial use.
 - **FLUX 3 Image Klein** by Black Forest Labs (FLUX Kommunity License), **Qwen3.8-27B / Qwen3.5-9B** by Alibaba Qwen (Apache-2.0, GGUF by Unsloth) and **llama.cpp** (MIT) — only with the optional *Describe it* install.
+- **VecShape** and **Direct3D-V3** by DreamTech, run with **MostAadTech**'s INT8 nodes and PixelArtistry's workflow settings — only with the optional *VecShape + D3D* install; check their licences on Hugging Face.
 - **TRELLIS.2** and **MoGe** by Microsoft, **Pixal3D** by Tsinghua University and Tencent ARC, **DINOv2/v3** by Meta, **CLIP** by OpenAI, **BiRefNet** — Comfy-Org repackagings.
 - **VisualBruno**'s ComfyUI-Trellis2 (CuMesh), **ComfyUI**, **Bambu Studio** (CLI for project building and the slice check).
 

@@ -254,6 +254,12 @@ def picture_graph(prompt, seed, count, prefix, model=None, width=1024, height=10
     return g
 
 
+# Direct3D-V3 refines a shape guided by a picture; an untextured clay version of the picture shows it
+# the relief without painted-on detail (PixelArtistry's workflow; tools/detail_ab.py).
+CLAY_PROMPT = ("Turn this exact figure into a plain, untextured matte light-grey clay sculpture render: identical "
+               "silhouette, pose, proportions, camera angle and framing, every sculpted detail and fold kept as relief, "
+               "no colours and no painted details, soft even studio light, plain white background.")
+
 # A second view for TRELLIS.2 when a front picture gives a flat slab (tools/multiview_test.py:
 # a slab of depth 0.10 came back 0.46 with it; shapes that were already fine stay about the same).
 SIDE_VIEW_PROMPT = ("Show this exact same figure turned 90 degrees so we see its right side in profile. Identical "
