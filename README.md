@@ -68,6 +68,9 @@ the dragon is a hand-painted picture. Flat colours print much faster than painte
   studio restart.
 - **Batch**: pick several pictures at once and each becomes its own print, queued back to back —
   untick the checkpoints and leave it running overnight.
+- **Real filament colours**: each filament is matched to a real Bambu PLA colour and named (Sunflower
+  Yellow, Bambu Green, Dark Chocolate...), and every clearly different colour gets one, even a small red
+  light. *Classic* keeps the earlier method ([details](#use)).
 - **Choose the filament colours** of a finished print: change, drop or add colours and the print
   file is remade in about a minute, without re-painting (for example, drop a near-black that only
   paints smudges).
@@ -140,8 +143,17 @@ replace with your own subject, pose, colours, base and material. It includes the
 orc prompts from the gallery, slot swaps for a robot, a baby dragon, a wizard gnome, a mimic chest
 and a space cat, and a list of what usually goes wrong.
 
-The filament colours are taken from the paint colours in your picture (when it has clear flat
-colours, as these prompts ask for), so ask for exactly as many colours as you have filaments.
+**Filament colours** (*Filament colours from* in New print):
+
+- **Real Bambu colours** (the default): with a flat-painted picture, the paints are read from the picture
+  (a frog's cream belly, an orc's tan horns); otherwise every clearly different colour gets a filament, small
+  strong ones like a red light included, instead of the largest areas getting several shades of one colour.
+  Each is then matched to the nearest of Bambu's own PLA Basic and Matte colours (from your Bambu Studio),
+  named in the result, so the preview shows what will really print and you know which spool to load. It
+  may use fewer filaments than you picked when more wouldn't look different. Example: a realistic Predator
+  went from nine muddy browns and olives (no silver helmet, no red eye) to seven named filaments with both.
+- **Classic**: the earlier method, the picture's paint colours (else the model's main colours by area) as
+  averages.
 
 ## How it works
 

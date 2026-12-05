@@ -845,7 +845,8 @@ def build_prompt(job, image_name, phase="full"):
     for nid, field in SEED_INPUTS.items():
         p[nid]["inputs"][field] = job["seeds"][nid]
     pr = p["901"]["inputs"]
-    pr.update(height_mm=float(s["height_mm"]), colours=int(s["colours"]), printer=s["printer"])
+    pr.update(height_mm=float(s["height_mm"]), colours=int(s["colours"]), printer=s["printer"],
+              palette=s.get("palette", "classic"))      # (jobs from before the switch: as they were made)
     if s.get("ink_cleanup"):
         # Experimental: the painter and the print step's palette see the picture with its
         # cartoon outlines replaced by the colours beside them (the shape still uses the original).
@@ -1299,6 +1300,8 @@ async def api_create(request):
         "gates": [g for g in GATE_ORDER if params.get(f"gate_{g}", "1") == "1"]
                  + (["picture"] if not image and params.get("gate_picture", "1") == "1" else []),
         "ink_cleanup": params.get("ink_cleanup") == "1",
+        # filament colours: "distinct" (clearly different colours, real Bambu filaments) or "classic"
+        "palette": "classic" if params.get("palette") == "classic" else "distinct",
         "batch": params.get("batch", "")[:40],
     }
     if not image:

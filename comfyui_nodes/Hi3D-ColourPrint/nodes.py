@@ -57,13 +57,16 @@ class Hi3DColourPrint3MF:
                 "filename_prefix": ("STRING", {"default": "print/hi3d_colour"}),
             },
             "optional": {
+                "palette": (["distinct", "classic"], {"default": "distinct", "tooltip":
+                            "distinct: the clearly different colours, snapped to real Bambu filaments (named in "
+                            "the report). classic: the picture's paint colours, else the model's main colours."}),
                 "picture": ("IMAGE", {"tooltip": "The cut-out input picture (on black). Filament colours are "
                                                  "taken from the paint colours it uses; without it, from the model."}),
             },
         }
 
     def make(self, mesh, painted_model, height_mm, colours, printer, print_faces, min_island_mm2,
-             slice_check, filename_prefix, picture=None):
+             slice_check, filename_prefix, picture=None, palette="distinct"):
         max_h = threemf.PRINTERS[printer][3]
         if height_mm > max_h:
             raise ValueError(f"{height_mm:g} mm is taller than the {printer}'s {max_h:g} mm build height.")
@@ -73,7 +76,7 @@ class Hi3DColourPrint3MF:
         stem = f"{name}_{counter:05}"
         s = colour_print.Settings(height_mm=height_mm, colours=colours, printer=printer,
                                   print_faces=print_faces, min_island_mm2=min_island_mm2,
-                                  slice_check=slice_check)
+                                  slice_check=slice_check, palette=palette)
         pic = None
         if picture is not None:
             pic = (picture[0].detach().cpu().numpy()[..., :3] * 255.0).clip(0, 255).astype(np.uint8)

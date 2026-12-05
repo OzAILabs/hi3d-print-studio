@@ -45,6 +45,10 @@ class Settings:
     samples: int = 3_000_000
     slice_check: bool = True
     seed: int = 0
+    palette: str = "distinct"
+    """How filaments are chosen: "distinct" (the clearly different colours, snapped to real Bambu
+    filaments; the default) or "classic" (the picture's paint colours, else the model's main colours
+    by area, as averages)."""
 
 
 @dataclass
@@ -396,6 +400,131 @@ def _shade_dist(a, b):
     return np.sqrt((((a[:, None] - b[None]) * SHADE_W) ** 2).sum(-1))
 
 
+_LIBRARY = None
+
+
+def filament_library(types=("PLA Basic", "PLA Matte")):
+    """Bambu's own single-colour filaments, read from the installed Bambu Studio: (names, rgb array).
+
+    Snapping to these makes the print preview show what will really print, keeps colours clean
+    (a true silver, red or moss green instead of a muddy average of lit and shadowed paint) and
+    names the spool to load. Empty when Bambu Studio's list is missing."""
+    global _LIBRARY
+    if _LIBRARY is None:
+        import json
+
+        names, rgb = [], []
+        try:
+            data = json.loads((threemf.PROFILES / "filament" / "filaments_color_codes.json")
+                              .read_text(encoding="utf-8"))["data"]
+        except Exception:
+            data = []
+        seen = set()
+        for d in data:
+            cols = d.get("fila_color") or []
+            if d.get("fila_type") not in types or len(cols) != 1:
+                continue
+            h = cols[0][:7].upper()
+            if h in seen:                       # Black / Charcoal, Jade White / Ivory White
+                continue
+            seen.add(h)
+            names.append(f"{d['fila_type']} {d.get('fila_color_name', {}).get('en', h)}")
+            rgb.append([int(h[i:i + 2], 16) for i in (1, 3, 5)])
+        _LIBRARY = (names, np.array(rgb, dtype=np.float64).reshape(-1, 3))
+    return _LIBRARY
+
+
+DISTINCT_W = np.array([1.0, 2.0, 2.0])
+"""Colour distance for the distinct palette: hue and chroma count double (shading is mostly lightness)."""
+
+
+def distinct_palette(lab, area, k, seed=0, fine=40, min_share=0.004, stop_gain=0.03,
+                     accent_chroma=35.0, accent_mm2=10.0):
+    """Filaments for the clearly different colours, not for the largest areas.
+
+    Area-weighted k-means spends most filaments on shades of the biggest colour: a dark Predator
+    got five near-black browns while its silver helmet, red lights and green moss got none. Here
+    the surface is split into ``fine`` colour groups, each snapped to the nearest real filament,
+    and filaments are chosen one by one to cover the groups best, each group counting by the
+    square root of its area (a small accent still counts; a big one doesn't swamp everything).
+    A filament needs ``min_share`` of the surface, or, for a strong colour (chroma ``accent_chroma``
+    and up: a red eye, glowing lights), ``accent_mm2`` of it; choosing stops early when another one
+    would gain less than ``stop_gain`` of the first's coverage (fewer spools when that's enough).
+    Returns (label per face, palette Lab, names)."""
+    lab_w = lab * DISTINCT_W
+    centres = kmeans_lab(lab_w, area, fine, seed, restarts=2) / DISTINCT_W
+    group = _nearest(lab_w, centres * DISTINCT_W)
+    group_mm2 = np.bincount(group, weights=area, minlength=fine)
+    share = group_mm2 / area.sum()
+    chroma = np.hypot(centres[:, 1], centres[:, 2])
+    group_ok = (share >= min_share) | ((chroma >= accent_chroma) & (group_mm2 >= accent_mm2))
+    names, lib_rgb = filament_library()
+    if len(lib_rgb):
+        lib_lab = srgb_to_lab(lib_rgb)
+        snap = np.sqrt((((centres[:, None] - lib_lab[None]) * DISTINCT_W) ** 2).sum(-1)).argmin(1)
+        cand = np.unique(snap[share > 0])
+        cand_lab, cand_names = lib_lab[cand], [names[i] for i in cand]
+        cand_ok = np.array([group_ok[snap == c].any() or share[snap == c].sum() >= min_share for c in cand])
+    else:                                       # no Bambu list: the groups' own colours
+        keep = share > 0
+        cand_lab, cand_names = centres[keep], [""] * int(keep.sum())
+        cand_ok = group_ok[keep]
+    eligible = cand_ok
+    if not eligible.any():
+        eligible[:] = True
+    d = np.sqrt((((centres[:, None] - cand_lab[None]) * DISTINCT_W) ** 2).sum(-1))     # group x candidate
+    wt = np.sqrt(share)
+    chosen, cover, first_gain = [], np.full(fine, 1e9), None
+    for _ in range(k):
+        best, best_cost = None, None
+        for c in np.flatnonzero(eligible):
+            if c in chosen:
+                continue
+            cost = (wt * np.minimum(cover, d[:, c])).sum()
+            if best_cost is None or cost < best_cost:
+                best, best_cost = c, cost
+        if best is None:
+            break
+        gain = (wt * cover).sum() - best_cost if chosen else None
+        if chosen:
+            first_gain = first_gain or gain
+            if gain < stop_gain * first_gain:
+                break
+        chosen.append(best)
+        cover = np.minimum(cover, d[:, best])
+    group_to = d[:, chosen].argmin(1)
+    return group_to[group], cand_lab[chosen], [cand_names[c] for c in chosen]
+
+
+def lit_colours(lab, labels, k, pct=60):
+    """Each colour group as its paint looks lit: the median of its brighter faces. The plain median
+    sits in the shadows, so a white shirt snapped to grey."""
+    out = []
+    for j in range(k):
+        m = lab[labels == j]
+        bright = m[m[:, 0] >= np.percentile(m[:, 0], pct)] if len(m) else m
+        out.append(np.median(bright, axis=0) if len(bright) else np.zeros(3))
+    return np.array(out)
+
+
+def snap_to_filaments(lab_colours, rgb):
+    """Each colour (largest first) to the nearest real filament not already used.
+
+    Two paints never share a filament (the second takes its next-nearest), so the colours stay
+    apart. Returns (rgb array, names); the colours unchanged and no names without Bambu's list."""
+    names, lib_rgb = filament_library()
+    if not len(lib_rgb):
+        return rgb, None
+    lib_lab = srgb_to_lab(lib_rgb)
+    d = np.sqrt((((np.asarray(lab_colours)[:, None] - lib_lab[None]) * DISTINCT_W) ** 2).sum(-1))
+    used, pick = set(), []
+    for row in d:
+        j = next(int(j) for j in np.argsort(row) if int(j) not in used)
+        used.add(j)
+        pick.append(j)
+    return lib_rgb[pick].astype(np.uint8), [names[j] for j in pick]
+
+
 def _linear_chroma(lab_colour):
     """Colour mix (r, g, b shares in linear light): shading scales brightness, not the mix."""
     c = lab_to_srgb(lab_colour[None])[0] / 255.0
@@ -475,38 +604,58 @@ def picture_palette(picture_rgb, k, seed=0, agree=12.0):
     return runs[0][0], runs[0][1]
 
 
-def reduce_colours(mesh, face_rgb, s: Settings, report, picture=None):
+def reduce_colours(mesh, face_rgb, s: Settings, report, picture=None, method="current"):
     lab = srgb_to_lab(face_rgb)
     area = np.asarray(mesh.area_faces)
+    # A flat-painted picture names its paints best (a frog's cream belly, an orc's tan horns), with
+    # either method; "distinct" then snaps them to real filaments. Without clear paints (realistic
+    # or painted art), "distinct" picks the clearly different colours as real filaments.
+    fixed = None                       # filament colours chosen up front (distinct: real filaments)
+    k = s.colours
     paints = picture_palette(picture, s.colours, s.seed) if picture is not None else None
     if paints is not None:
         members, family = paints
         labels = np.empty(len(lab), dtype=np.int64)
         for i in range(0, len(lab), 200_000):                # nearest member -> its paint family
             labels[i:i + 200_000] = family[np.argmin(_shade_dist(lab[i:i + 200_000], members), 1)]
-        report["palette_source"] = "picture"
+        report["palette_source"] = "picture" + (", real filaments" if method == "distinct" else "")
+    elif method == "distinct":
+        labels, fixed_lab, names = distinct_palette(lab, area, s.colours, s.seed)
+        k = len(fixed_lab)
+        fixed = (lab_to_srgb(fixed_lab), names)
+        report["palette_source"] = "distinct colours, real filaments"
     else:
         w = np.array([1.0, s.chroma_weight, s.chroma_weight])
         centres = kmeans_lab(lab * w, area, s.colours, s.seed)
         labels = _nearest(lab * w, centres)
         report["palette_source"] = "model surface"
     adjacency = np.asarray(mesh.face_adjacency)
-    labels = majority_smooth(labels, adjacency, s.colours, s.smoothing_rounds)
+    labels = majority_smooth(labels, adjacency, k, s.smoothing_rounds)
     labels, absorbed = absorb_islands(labels, adjacency, area, s.min_island_mm2)
     # Filament colour = area-weighted mean of what it covers; order by area, largest first.
-    share = np.bincount(labels, weights=area, minlength=s.colours)
+    share = np.bincount(labels, weights=area, minlength=k)
     order = np.argsort(-share)
     order = order[share[order] > 0]
-    rank = np.full(s.colours, -1)
+    rank = np.full(k, -1)
     rank[order] = np.arange(len(order))
     labels = rank[labels]
-    # Filament shade = the typical (median) surface colour it covers; the picture decides
-    # which colours, but its own lighting makes it read darker than the painted model.
-    means = np.array([np.median(lab[labels == j], axis=0) for j in range(len(order))])
-    palette = lab_to_srgb(means)
+    names = None
+    if fixed is not None:                # real filaments: their own colours and names
+        palette = fixed[0][order]
+        names = [fixed[1][i] for i in order]
+    else:
+        # Filament shade = the typical (median) surface colour it covers; the picture decides
+        # which colours, but its own lighting makes it read darker than the painted model.
+        means = np.array([np.median(lab[labels == j], axis=0) for j in range(len(order))])
+        palette = lab_to_srgb(means)
+        if method == "distinct":
+            # Snap the paint as it looks lit. (Tried and dropped: CIEDE2000 distances, and the
+            # picture's own paint colours, which turned Lincoln's skin orange and his shirt brown.)
+            palette, names = snap_to_filaments(lit_colours(lab, labels, len(order)), palette)
     share = share[order] / share.sum()
     report["islands_absorbed"] = absorbed
-    report["palette"] = [{"filament": i + 1, "colour": h, "area_share": round(float(x), 3)}
+    report["palette"] = [{"filament": i + 1, "colour": h, "area_share": round(float(x), 3),
+                          **({"name": names[i]} if names and names[i] else {})}
                          for i, (h, x) in enumerate(zip(to_hex(palette), share))]
     return labels, palette
 
@@ -526,7 +675,8 @@ def run(vertices, faces, painted_glb, out_dir, name, s: Settings, picture=None) 
     painted = trimesh.load(painted_glb, force="mesh")
     face_rgb = transfer_colours(mesh, painted, s, rep)
     log(f"reducing to {s.colours} filament colours")
-    labels, palette = reduce_colours(mesh, face_rgb, s, rep, picture)
+    labels, palette = reduce_colours(mesh, face_rgb, s, rep, picture,
+                                     method="distinct" if s.palette == "distinct" else "current")
     tower = place_on_plate(mesh, bed=threemf.BED_MM.get(s.printer, 180.0))
     res.palette = to_hex(palette)
     painted_3mf = out_dir / f"{name}_painted.3mf"
@@ -550,7 +700,8 @@ def run(vertices, faces, painted_glb, out_dir, name, s: Settings, picture=None) 
 def summarise(proj, palette_hex, rep):
     """The few numbers a person wants from the slice check."""
     out = {"sliced": False, "palette": palette_hex, "size_mm": rep.get("size_mm"),
-           "palette_source": rep.get("palette_source")}
+           "palette_source": rep.get("palette_source"),
+           "names": [p.get("name", "") for p in rep.get("palette", [])]}
     result = proj.get("bambu_result") or {}
     out["message"] = result.get("error_string")
     plates = result.get("sliced_plates") or []

@@ -60,7 +60,10 @@ def recolour(painted_3mf, painted_glb, out_dir, name, printer, min_island, palet
     labels = cp.majority_smooth(labels, adjacency, len(chosen), s.smoothing_rounds)
     labels, rep["islands_absorbed"] = cp.absorb_islands(labels, adjacency, area, s.min_island_mm2)
     share = np.bincount(labels, weights=area, minlength=len(chosen)) / area.sum()
-    rep["palette"] = [{"filament": i + 1, "colour": h, "area_share": round(float(x), 3)}
+    lib_names, lib_rgb = cp.filament_library()       # a chosen colour that is a Bambu filament keeps its name
+    named = {"#{:02X}{:02X}{:02X}".format(*map(int, c)): n for n, c in zip(lib_names, lib_rgb)}
+    rep["palette"] = [{"filament": i + 1, "colour": h, "area_share": round(float(x), 3),
+                       **({"name": named[h.upper()]} if h.upper() in named else {})}
                       for i, (h, x) in enumerate(zip(palette_hex, share))]
     tower = cp.place_on_plate(mesh, bed=threemf.BED_MM.get(printer, 180.0))
     rep["size_mm"] = [round(float(x), 1) for x in mesh.extents]

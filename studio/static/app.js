@@ -163,6 +163,7 @@ function initForm() {
         fd.append("height_mm", $("#height").value);
         fd.append("colours", $("#colours .on").textContent);
         fd.append("printer", $("#printerSeg .on").dataset.v);
+        fd.append("palette", $("#paletteSeg .on").dataset.v);
         fd.append("colour_quality", $("#quality .on").dataset.v);
         fd.append("shape_model", $("#shape .on").dataset.v);
         fd.append("seed", $("#seed").value.trim());
@@ -244,7 +245,8 @@ function render() {
   chip.className = `chip ${job.status}`;
   chip.textContent = statusText[job.status] || job.status;
   const p = job.params || {};
-  $("#jobMeta").textContent = [PRINTER_NAMES[p.printer] || p.printer, `${p.height_mm} mm`, `${p.colours} colours`, p.colour_quality === "best" ? "best colour" : "fast colour",
+  $("#jobMeta").textContent = [PRINTER_NAMES[p.printer] || p.printer, `${p.height_mm} mm`,
+    `${p.colours} colours${p.palette === "distinct" ? " (real Bambu)" : ""}`, p.colour_quality === "best" ? "best colour" : "fast colour",
     shapeModelName(p.shape_model), `seed ${p.seed}`, fmtDate(job.created),
     ...(p.ink_cleanup ? ["outlines cleaned"] : []), ...(p.idea ? ["from a description"] : []), ...(job.side_view ? ["shape rescued with a side view"] : []), ...(p.batch ? ["batch"] : [])].join(" · ");
   const pct = Math.round((job.progress || 0) * 100);
@@ -512,8 +514,9 @@ function renderResult(job) {
   if (sm && sm.size_mm) stats.push([`${sm.size_mm.map((x) => Math.round(x)).join(" × ")}`, "Size in mm"]);
   $("#stats").innerHTML = stats.map(([b, s]) => `<div class="stat"><b>${b}</b><span>${s}</span></div>`).join("");
   const pal = (sm && sm.palette) || [];
+  const names = (sm && sm.names) || [];
   $("#palette").innerHTML = pal.map((hex, i) => `
-    <div class="sw"><i style="background:${hex}"></i><div>Filament ${i + 1}<br><b>${hex}</b>${sm.per_filament_g ? ` · ${Math.round(sm.per_filament_g[i] || 0)} g` : ""}</div></div>`).join("");
+    <div class="sw"><i style="background:${hex}"></i><div>${names[i] ? escapeHtml(names[i].replace(/^PLA /, "")) : `Filament ${i + 1}`}<br><b>${hex}</b>${sm.per_filament_g ? ` · ${Math.round(sm.per_filament_g[i] || 0)} g` : ""}</div></div>`).join("");
   renderRecolour(job);
   renderSplit(job);
   const w = sm && sm.warning;

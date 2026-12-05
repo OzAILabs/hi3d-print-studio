@@ -68,6 +68,9 @@
       <div class="field"><span>Filament colours</span>
         <div class="seg" id="colours"><button type="button">1</button><button type="button">2</button><button type="button">3</button><button type="button" class="on">4</button><button type="button" hidden>5</button><button type="button" hidden>6</button><button type="button" hidden>7</button><button type="button" hidden>8</button><button type="button" hidden>9</button></div>
       </div>
+      <div class="field"><span>Filament colours from</span>
+        <div class="seg" id="paletteSeg"><button type="button" class="on" data-v="distinct" title="Gives a filament to each clearly different colour (small strong ones like red lights too) and matches it to the nearest real Bambu PLA colour, named in the result">Real Bambu colours</button><button type="button" data-v="classic" title="The earlier method: the picture's paint colours, else the model's main colours by area, as averages">Classic</button></div>
+      </div>
       <div class="field"><span>Colour quality</span>
         <div class="seg" id="quality"><button type="button" class="on" data-v="best">Best · 25 steps</button><button type="button" data-v="fast">Fast · 4 steps</button></div>
       </div>
@@ -232,6 +235,6 @@
 
 <div id="lightbox" class="lightbox" hidden><img alt=""><div class="lbCap"></div></div>
 <div id="toast" class="toast" hidden></div>
-<script src="/static/app.js?v=30"></script>
+<script src="/static/app.js?v=31"></script>
 </body>
 </html>
