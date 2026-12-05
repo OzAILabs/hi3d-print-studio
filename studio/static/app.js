@@ -389,8 +389,11 @@ function stageShot(job, key) {
   if (key === "picture" && im && im.chosen != null && im.candidates[im.chosen]) {
     return { file: im.candidates[im.chosen].file, label: `The picture used (picture ${im.chosen + 1})` };
   }
-  const shots = (job.shots || []).filter((s) => s.stage === key && !/^Mask$/.test(s.label));
-  return shots.length ? shots[shots.length - 1] : null;
+  // What the stage made, not its working images: Painting's colour views, not its setup mask or normals
+  const shots = (job.shots || []).filter((s) => s.stage === key && !/mask|setup/i.test(s.label));
+  const views = shots.filter((s) => /colour views/i.test(s.label));
+  const pick = views.length ? views : shots;
+  return pick.length ? pick[pick.length - 1] : null;
 }
 
 function renderStages(job) {
